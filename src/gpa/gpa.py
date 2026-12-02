@@ -182,7 +182,7 @@ class GPA:
             gradient magnitude.
 
         angle_tolerance : float, optional
-            Angular tolerance, in radians, for considering two gradient
+            Angular tolerance, in degrees, for considering two gradient
             vectors approximately opposite.
 
         radial_distance_tolerance : float, optional
@@ -280,9 +280,9 @@ class GPA:
                 UserWarning
             )
 
-        if angle_tolerance > np.pi:
+        if angle_tolerance > 180:
             warnings.warn(
-                "angle_tolerance is greater than pi radians. "
+                "angle_tolerance is greater than 180 degrees. "
                 "This may cause a large number of gradient vectors "
                 "to be considered approximately opposite.",
                 UserWarning
@@ -435,11 +435,19 @@ class GPA:
         # |∇I| = sqrt(Gx² + Gy²)
         self.mods = np.sqrt(self.gx**2 + self.gy**2)
 
-        # Store the maximum gradient magnitude.
+        # Store the maximum gradient magnitude INSIDE the mask.
         # This value is used later for normalization:
         #
-        # |∇I| / max(|∇I|)
-        self.maxGrad = self.mods.max()
+        # |∇I| / max_{mask}(|∇I|)
+        #
+        # Restricting the maximum to the mask prevents other sources
+        # outside the analysed region (stars, neighbouring galaxies)
+        # from setting the magnitude threshold and tolerance.
+        valid = self.mask != 0
+        if np.any(valid):
+            self.maxGrad = self.mods[valid].max()
+        else:
+            self.maxGrad = np.float32(0.0)
 
         # Compute the gradient orientation:
         #
@@ -639,6 +647,15 @@ class GPA:
         mods = self.mods
         phases = self.phases
         max_grad = self.maxGrad
+
+        # Flat image (no gradient anywhere): nothing to analyse.
+        # Avoids 0/0 = NaN in the magnitude normalization below.
+        if not np.isfinite(max_grad) or max_grad <= 0:
+            self.removedP = np.empty((0, 2), dtype=np.int32)
+            self.nremovedP = np.empty((0, 2), dtype=np.int32)
+            self.totalVet = 0
+            self.totalAssimetric = 0
+            return
 
         # Pre-compute the coordinates of every pixel.
 
@@ -970,11 +987,16 @@ class GPA:
 
             return G1
 
-        # IDL factor
+        # IDL factor, computed only over the asymmetric vectors inside
+        # the mask (pixels outside the mask are never zeroed, so using
+        # the full field would let other sources set the scale).
+        dx_valid = dx.ravel()[naozero]
+        dy_valid = dy.ravel()[naozero]
+
         factor = 1.0 / (
             2.0 * np.sqrt(
-                np.abs(np.max(dx))**2 +
-                np.abs(np.max(dy))**2
+                np.abs(np.max(dx_valid))**2 +
+                np.abs(np.max(dy_valid))**2
             )
         )
 
@@ -1052,6 +1074,17 @@ class GPA:
             self.totalAssimetric = len(self.nremovedP[:, 0])
         else:
             self.totalAssimetric = 0
+
+        # No valid gradient vectors (empty mask, flat image, or every
+        # vector inside the mask below magnitude_threshold): G2 is undefined.
+        if self.totalVet == 0:
+            warnings.warn(
+                "No valid gradient vectors above magnitude_threshold "
+                "inside the mask; G2 is undefined and NaN is returned.",
+                UserWarning
+            )
+            self.phaseDiversity = 0.0
+            return float("nan")
 
         # Compute the vectorial diversity:
         #
