@@ -5,22 +5,6 @@ from scipy.spatial import Delaunay
 import matplotlib.pyplot as plt
 from numpy.typing import NDArray
 
-plt.rcParams.update({
-    "font.family": "Times New Roman",
-    "font.size": 14,
-    "axes.labelsize": 14,
-    "axes.titlesize": 16,
-    "xtick.labelsize": 12,
-    "ytick.labelsize": 12,
-    "legend.fontsize": 12,
-    "figure.dpi": 100,      
-    "savefig.dpi": 300,     
-    "axes.linewidth": 1.2,
-    "xtick.direction": "in",
-    "ytick.direction": "in",
-    "xtick.major.size": 5,
-    "ytick.major.size": 5,
-})
 
 
 
@@ -261,8 +245,8 @@ class GPA:
             moments = ["G1", "G2", "G3", "G4"]
 
         if noise_sigma is not None:
-            noise_sigma = float(noise_sigma)
-            if not np.isfinite(noise_sigma) or noise_sigma <= 0:
+            self.noise_sigma = float(noise_sigma)
+            if not np.isfinite(self.noise_sigma) or self.noise_sigma <= 0:
                 raise ValueError(
                     "noise_sigma must be a finite positive number."
                 )
@@ -394,15 +378,15 @@ class GPA:
 
         # Vectors that pass the magnitude threshold(s); used by both
         # symmetry methods and by the final count.
-        self.noise_sigma = noise_sigma
+        self.noise_sigma = None if noise_sigma is None else float(noise_sigma)
         self.above_threshold = self._above_threshold(
-            magnitude_threshold, noise_sigma, noise_threshold
+            magnitude_threshold, self.noise_sigma, noise_threshold
         )
         self.settings = {
             "magnitude_threshold": magnitude_threshold,
-            "noise_sigma": noise_sigma,
+            "noise_sigma": self.noise_sigma,
             "noise_threshold": (
-                noise_threshold if noise_sigma is not None else None
+                noise_threshold if self.noise_sigma is not None else None
             ),
             "magnitude_tolerance": magnitude_tolerance,
             "angle_tolerance": angle_tolerance,
@@ -1212,12 +1196,12 @@ class GPA:
 
         The second GPA moment is defined as
 
-            G2 = (V / VA) · (2 - D)
+            G2 = (VA / V) · (2 - D)
 
         where
 
-            V  = number of remaining asymmetric gradient vectors,
-            VA = total number of valid gradient vectors, and
+            VA = number of remaining asymmetric gradient vectors,
+            V  = total number of valid gradient vectors, and
 
             D = |Σvi| / Σ|vi|
 
@@ -1255,12 +1239,12 @@ class GPA:
 
         # Compute the second GPA moment:
         #
-        # G2 = (V / VA) · (2 - D)
+        # G2 = (VA / V) · (2 - D)
         G2 = (
             float(self.totalAssimetric) / float(self.totalVet)
         ) * (2.0 - self.phaseDiversity)
 
-        return G2
+        return float(G2)
 
     
     def _G3(self):
@@ -1589,7 +1573,194 @@ class GPA:
 
         return vectorial_diversity
 
+    # ------------------------------------------------------------------
+    # Plotting
+    # ------------------------------------------------------------------
+    #
+    # All plots follow a journal (Nature-like) style: one-column width
+    # (89 mm), sans-serif type at 7-8 pt, thin frame and outward ticks.
+    # The style is applied only inside each plot (matplotlib.rc_context),
+    # so it does not change other figures. To use the same style in your
+    # own figures:
+    #
+    #     plt.rcParams.update(GPA.STYLE)
 
+    STYLE = {
+        "font.family": "sans-serif",
+        "font.sans-serif": ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"],
+        "mathtext.default": "regular",
+        "font.size": 8,
+        "axes.labelsize": 8,
+        "axes.titlesize": 8,
+        "axes.titlelocation": "left",
+        "axes.titleweight": "regular",
+        "xtick.labelsize": 7,
+        "ytick.labelsize": 7,
+        "legend.fontsize": 7,
+        "legend.frameon": False,
+        "axes.linewidth": 0.5,
+        "axes.edgecolor": "black",
+        "xtick.direction": "out",
+        "ytick.direction": "out",
+        "xtick.major.size": 2.5,
+        "ytick.major.size": 2.5,
+        "xtick.major.width": 0.5,
+        "ytick.major.width": 0.5,
+        "xtick.major.pad": 2,
+        "ytick.major.pad": 2,
+        "lines.linewidth": 0.75,
+        "figure.dpi": 200,
+        "savefig.dpi": 400,
+        "savefig.bbox": "tight",
+        "savefig.pad_inches": 0.02,
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
+        "svg.fonttype": "none",
+        "image.interpolation": "nearest",
+    }
+
+    # One journal column: 89 mm.
+    _FIG_WIDTH = 3.5
+
+    # Analysis-center marker: Okabe-Ito blue, safe for colour-blind readers.
+    _CENTER_COLOR = "#0072B2"
+
+    def _plot_region(self, crop_to, always_crop=False):
+        """
+        Pixel region shown by a plot: the bounding box of ``crop_to`` plus
+        a 2-pixel margin, or the whole matrix. Returns (xmin, xmax, ymin,
+        ymax) in pixel-edge coordinates.
+        """
+        crop = np.any(crop_to) and (
+            always_crop or max(self.rows, self.cols) > 50
+        )
+        if not crop:
+            return 0, self.cols, 0, self.rows
+
+        rows, cols = np.where(crop_to)
+        margin = 2
+        return (
+            max(cols.min() - margin, 0),
+            min(cols.max() + margin + 1, self.cols),
+            max(rows.min() - margin, 0),
+            min(rows.max() + margin + 1, self.rows),
+        )
+
+    def _new_figure(self, region):
+        """Figure one journal column wide, with the aspect of the region."""
+        xmin, xmax, ymin, ymax = region
+        aspect = (ymax - ymin) / max(xmax - xmin, 1)
+        height = float(np.clip(self._FIG_WIDTH * aspect, 1.5, 4.5))
+        return plt.subplots(
+            figsize=(self._FIG_WIDTH, height), layout="constrained"
+        )
+
+    def _draw_image(self, ax, region, show_scale):
+        """Input matrix as a greyscale background, with a slim colour bar."""
+        xmin, xmax, ymin, ymax = region
+        im = ax.imshow(
+            self.matrix[ymin:ymax, xmin:xmax],
+            cmap="gray",
+            origin="lower",
+            extent=[xmin, xmax, ymin, ymax],
+            alpha=0.85,
+            zorder=0,
+        )
+        if show_scale:
+            # Colour bar with exactly the height of the image
+            cax = ax.inset_axes([1.03, 0.0, 0.04, 1.0])
+            cbar = ax.figure.colorbar(im, cax=cax)
+            cbar.set_label("Intensity, I(x, y)")
+            cbar.outline.set_linewidth(0.5)
+            cbar.ax.tick_params(width=0.5, length=2)
+
+    def _vector_components(self, gx, gy, fixed_length):
+        """
+        Arrow components in pixel units: unit length 0.7 when
+        ``fixed_length`` is True, otherwise proportional to the gradient
+        magnitude, the longest arrow being 0.9 pixel.
+        """
+        if fixed_length:
+            magnitude = np.sqrt(gx**2 + gy**2)
+            magnitude = np.where(magnitude == 0, 1, magnitude)
+            return 0.7 * gx / magnitude, 0.7 * gy / magnitude
+
+        longest = np.max(np.sqrt(gx**2 + gy**2))
+        factor = 0.9 / longest if longest > 0 else 0.0
+        return gx * factor, gy * factor
+
+    @staticmethod
+    def _draw_arrows(ax, x, y, u, v, color, pivot="middle", span=10):
+        """
+        Thin arrows whose width scales with the pixel size; ``span`` is the
+        number of pixels shown along the longer side, so that arrows stay
+        visible in large images.
+        """
+        ax.quiver(
+            x, y, u, v,
+            color=color,
+            angles="xy",
+            scale_units="xy",
+            scale=1,
+            units="xy",
+            width=max(0.07, 0.004 * span),
+            headwidth=3.5,
+            headlength=4,
+            headaxislength=3.5,
+            pivot=pivot,
+            linewidth=0,
+            zorder=2,
+        )
+
+    def _draw_center(self, ax):
+        """Analysis center: a cross with a white halo."""
+        import matplotlib.patheffects as pe
+
+        ax.plot(
+            self.cx + 0.5,
+            self.cy + 0.5,
+            marker="+",
+            markersize=7,
+            markeredgewidth=1.2,
+            color=self._CENTER_COLOR,
+            linestyle="none",
+            zorder=5,
+            path_effects=[pe.withStroke(linewidth=2.4, foreground="white")],
+        )
+
+    @staticmethod
+    def _pixel_ticks(lo, hi, nbins=5):
+        """At most ``nbins`` integer ticks between pixel indices lo and hi."""
+        from matplotlib.ticker import MaxNLocator
+
+        ticks = MaxNLocator(nbins=nbins, integer=True).tick_values(lo, hi)
+        return [int(t) for t in ticks if lo <= t <= hi]
+
+    def _style_axes(self, ax, region, show_scale):
+        """Limits, equal aspect, frame and pixel ticks (at pixel centres)."""
+        xmin, xmax, ymin, ymax = region
+        ax.set_xlim(xmin, xmax)
+        ax.set_ylim(ymin, ymax)
+        ax.set_aspect("equal")
+
+        for spine in ax.spines.values():
+            spine.set_visible(True)
+            spine.set_linewidth(0.5)
+
+        if show_scale:
+            xt = self._pixel_ticks(xmin, xmax - 1)
+            yt = self._pixel_ticks(ymin, ymax - 1)
+            ax.set_xticks([t + 0.5 for t in xt])
+            ax.set_xticklabels([str(t) for t in xt])
+            ax.set_yticks([t + 0.5 for t in yt])
+            ax.set_yticklabels([str(t) for t in yt])
+            ax.set_xlabel("x (pixel)")
+            ax.set_ylabel("y (pixel)")
+        else:
+            ax.set_xticks([])
+            ax.set_yticks([])
+            ax.set_xlabel("")
+            ax.set_ylabel("")
 
     def plot_delaunay_triangulation(
         self,
@@ -1602,7 +1773,8 @@ class GPA:
         Plot the asymmetric gradient field and its Delaunay triangulation.
 
         The triangulation is constructed from the positions of the
-        remaining asymmetric gradient vectors.
+        remaining asymmetric gradient vectors (the tip of each arrow, as
+        used by G1).
 
         Parameters
         ----------
@@ -1611,8 +1783,8 @@ class GPA:
 
         show_scale : bool, default=True
             If True, display the x and y axes, including tick marks
-            and labels. If False, hide the ticks and labels while
-            preserving the plot area.
+            and labels, and the colour bar of the background. If False,
+            hide them while preserving the plot area.
 
         show_center : bool, default=True
             If True, display the analysis center.
@@ -1629,284 +1801,67 @@ class GPA:
             & ((gx != 0) | (gy != 0))
         )
 
-        has_vectors = np.any(valid)
-
-        # Pixel-centered coordinates
-        y, x = np.mgrid[
-            0:self.rows,
-            0:self.cols
-        ]
-
-        x = x + 0.5
-        y = y + 0.5
-
-        # Determine plotting region
-        if max(self.rows, self.cols) > 50 and has_vectors:
-
-            rows, cols = np.where(valid)
-
-            margin = 2
-
-            ymin = max(rows.min() - margin, 0)
-            ymax = min(rows.max() + margin + 1, self.rows)
-
-            xmin = max(cols.min() - margin, 0)
-            xmax = min(cols.max() + margin + 1, self.cols)
-
-        else:
-
-            ymin = 0
-            ymax = self.rows
-
-            xmin = 0
-            xmax = self.cols
-
-        if not has_vectors:
-
+        if not np.any(valid):
             print("No asymmetric gradient vectors remaining.")
             return
 
         # Not enough points for Delaunay triangulation
         if not hasattr(self, "vvx") or len(self.vvx) < 3:
-
             print(
                 "Not enough asymmetric gradient vectors "
                 "for Delaunay triangulation."
             )
-
             return
 
-        # Figure
-        fig, ax = plt.subplots(figsize=(5, 5))
+        region = self._plot_region(valid)
 
-        # Background image
-        if show_image:
+        # Arrows go from each pixel centre to its triangulation vertex,
+        # (vvx, vvy), in the same order as G1 builds them.
+        naozero = np.flatnonzero(
+            ((gx != 0) | (gy != 0)) & (self.mask != 0)
+        )
+        tri_rows, tri_cols = np.unravel_index(naozero, gx.shape)
 
-            ax.imshow(
-                self.matrix[ymin:ymax, xmin:xmax],
-                cmap="gray",
-                origin="lower",
-                extent=[
-                    xmin,
-                    xmax,
-                    ymin,
-                    ymax
-                ]
+        with plt.rc_context(self.STYLE):
+            fig, ax = self._new_figure(region)
+
+            if show_image:
+                self._draw_image(ax, region, show_scale)
+
+            # Triangulation edges and vertices
+            ax.triplot(
+                self.vvx + 0.5,
+                self.vvy + 0.5,
+                self.triangles.simplices,
+                color=line_color,
+                linewidth=0.4,
+                alpha=0.8,
+                zorder=1,
+            )
+            ax.plot(
+                self.vvx + 0.5,
+                self.vvy + 0.5,
+                linestyle="none",
+                marker="o",
+                markersize=1.6,
+                markeredgewidth=0,
+                color=line_color,
+                zorder=3,
             )
 
-        # Normalize vectors for visualization
-        max_gx = np.max(np.abs(gx))
-        max_gy = np.max(np.abs(gy))
-
-        factor = 1.0 / (
-            2.0 * np.sqrt(
-                max_gx**2 +
-                max_gy**2
-            )
-        )
-
-        u = gx * factor
-        v = gy * factor
-
-        # Asymmetric gradient vectors
-        ax.quiver(
-            x[valid],
-            y[valid],
-            u[valid],
-            v[valid],
-            color=line_color,
-            angles="xy",
-            scale_units="xy",
-            scale=1
-        )
-
-        # Delaunay triangulation
-        ax.triplot(
-            self.vvx + 0.5,
-            self.vvy + 0.5,
-            self.triangles.simplices,
-            color=line_color,
-            linewidth=0.8
-        )
-
-        # Triangulation points
-        ax.scatter(
-            self.vvx + 0.5,
-            self.vvy + 0.5,
-            s=8,
-            color=line_color,
-            zorder=3
-        )
-
-        # Analysis center
-        if show_center:
-
-            ax.scatter(
-                self.cx + 0.5,
-                self.cy + 0.5,
-                marker="x",
-                color="blue",
-                s=100,
-                linewidths=2,
-                zorder=4
+            # Asymmetric gradient vectors, drawn from the pixel centre
+            self._draw_arrows(
+                ax, tri_cols + 0.5, tri_rows + 0.5,
+                self.vvx - tri_cols, self.vvy - tri_rows,
+                color=line_color, pivot="tail",
+                span=max(region[1] - region[0], region[3] - region[2]),
             )
 
-        # Plot limits
-        margin = 0.5
+            if show_center:
+                self._draw_center(ax)
 
-        ax.set_xlim(
-            xmin - margin,
-            xmax + margin
-        )
-
-        ax.set_ylim(
-            ymin - margin,
-            ymax + margin
-        )
-
-        # Minimal style
-        if show_scale:
-
-            ax.set_xlabel("x [pixel]")
-            ax.set_ylabel("y [pixel]")
-
-            # Last pixel in the displayed region
-            xmax_pixel = xmax - 1
-            ymax_pixel = ymax - 1
-
-            # Number of pixels in the displayed region
-            width = xmax_pixel - xmin + 1
-            height = ymax_pixel - ymin + 1
-
-            # Generate integer pixel coordinates
-            if width <= 15:
-
-                xticks = np.arange(
-                    xmin,
-                    xmax_pixel + 1
-                )
-
-            else:
-
-                xticks = np.linspace(
-                    xmin,
-                    xmax_pixel,
-                    15
-                ).round().astype(int)
-
-                xticks = np.unique(xticks)
-
-            if height <= 15:
-
-                yticks = np.arange(
-                    ymin,
-                    ymax_pixel + 1
-                )
-
-            else:
-
-                yticks = np.linspace(
-                    ymin,
-                    ymax_pixel,
-                    15
-                ).round().astype(int)
-
-                yticks = np.unique(yticks)
-
-            # Place ticks at the center of each pixel
-            ax.set_xticks(xticks + 0.5)
-            ax.set_yticks(yticks + 0.5)
-
-            # Show all labels for small images
-            if width <= 15:
-
-                ax.set_xticklabels([
-                    str(value) for value in xticks
-                ])
-
-            else:
-
-                # Show only 3 labels
-                xlabels = np.linspace(
-                    0,
-                    len(xticks) - 1,
-                    3
-                ).round().astype(int)
-
-                # Always show zero when present
-                zero_index = np.where(xticks == 0)[0]
-
-                if len(zero_index) > 0:
-
-                    xlabels = np.unique(
-                        np.append(
-                            xlabels,
-                            zero_index[0]
-                        )
-                    )
-
-                ax.set_xticklabels([
-                    str(xticks[i]) if i in xlabels else ""
-                    for i in range(len(xticks))
-                ])
-
-            if height <= 15:
-
-                ax.set_yticklabels([
-                    str(value) for value in yticks
-                ])
-
-            else:
-
-                # Show only 3 labels
-                ylabels = np.linspace(
-                    0,
-                    len(yticks) - 1,
-                    3
-                ).round().astype(int)
-
-                # Always show zero when present
-                zero_index = np.where(yticks == 0)[0]
-
-                if len(zero_index) > 0:
-
-                    ylabels = np.unique(
-                        np.append(
-                            ylabels,
-                            zero_index[0]
-                        )
-                    )
-
-                ax.set_yticklabels([
-                    str(yticks[i]) if i in ylabels else ""
-                    for i in range(len(yticks))
-                ])
-
-            # Remove plot borders
-            for spine in ax.spines.values():
-
-                spine.set_visible(False)
-
-        else:
-
-            # Remove ticks and labels
-            ax.set_xticks([])
-            ax.set_yticks([])
-
-            ax.set_xlabel("")
-            ax.set_ylabel("")
-
-            # Keep plot boundary
-            for spine in ax.spines.values():
-
-                spine.set_visible(True)
-                spine.set_linewidth(0.8)
-
-        ax.set_aspect("equal")
-
-        plt.tight_layout(pad=0)
-
-        plt.show()
+            self._style_axes(ax, region, show_scale)
+            plt.show()
 
     def plot_gradient_field(
         self,
@@ -1936,8 +1891,8 @@ class GPA:
 
         show_scale : bool, default=True
             If True, display the x and y axes, including tick marks
-            and labels. If False, hide the ticks and labels while
-            preserving the plot area.
+            and labels, and the colour bar of the background. If False,
+            hide them while preserving the plot area.
 
         show_center : bool, default=True
             If True, display the analysis center.
@@ -1952,244 +1907,31 @@ class GPA:
         gx = self.gradient_dx
         gy = self.gradient_dy
 
-        # Coordinate grid
-        y, x = np.mgrid[
-            0:self.rows,
-            0:self.cols
-        ]
-
+        y, x = np.mgrid[0:self.rows, 0:self.cols]
         x = x + 0.5
         y = y + 0.5
 
-        # Normalize vectors or preserve magnitudes
-        if fixed_length:
-
-            magnitude = np.sqrt(gx**2 + gy**2)
-
-            # Avoid division by zero
-            magnitude[magnitude == 0] = 1
-
-            scale = 0.5
-
-            u = (gx / magnitude) * scale
-            v = (gy / magnitude) * scale
-
-        else:
-
-            max_gx = np.max(np.abs(gx))
-            max_gy = np.max(np.abs(gy))
-
-            factor = 1.0 / (
-                2.0 * np.sqrt(
-                    max_gx**2 +
-                    max_gy**2
-                )
-            )
-
-            u = gx * factor
-            v = gy * factor
+        u, v = self._vector_components(gx, gy, fixed_length)
 
         # Bounding box of the mask
-        rows, cols = np.where(valid)
+        region = self._plot_region(valid, always_crop=True)
 
-        margin = 2
+        with plt.rc_context(self.STYLE):
+            fig, ax = self._new_figure(region)
 
-        ymin = max(rows.min() - margin, 0)
-        ymax = min(rows.max() + margin + 1, self.rows)
+            if show_image:
+                self._draw_image(ax, region, show_scale)
 
-        xmin = max(cols.min() - margin, 0)
-        xmax = min(cols.max() + margin + 1, self.cols)
-
-        # Figure
-        fig, ax = plt.subplots(figsize=(5, 5))
-
-        # Background image
-        if show_image:
-
-            ax.imshow(
-                self.matrix[ymin:ymax, xmin:xmax],
-                cmap="gray",
-                origin="lower",
-                extent=[
-                    xmin,
-                    xmax,
-                    ymin,
-                    ymax
-                ]
+            self._draw_arrows(
+                ax, x[valid], y[valid], u[valid], v[valid], color,
+                span=max(region[1] - region[0], region[3] - region[2]),
             )
 
-        # Gradient vectors
-        ax.quiver(
-            x[valid],
-            y[valid],
-            u[valid],
-            v[valid],
-            color=color,
-            angles="xy",
-            scale_units="xy",
-            scale=1
-        )
+            if show_center:
+                self._draw_center(ax)
 
-        # Analysis center
-        if show_center:
-
-            ax.scatter(
-                self.cx + 0.5,
-                self.cy + 0.5,
-                marker="x",
-                color="blue",
-                s=50,
-                linewidths=2
-            )
-
-        # Plot limits
-        margin = 0.5
-
-        ax.set_xlim(xmin - margin, xmax + margin)
-        ax.set_ylim(ymin - margin, ymax + margin)
-
-        # Minimal style
-        if show_scale:
-
-            ax.set_xlabel("x [pixel]")
-            ax.set_ylabel("y [pixel]")
-
-            # Last pixel in the displayed region
-            xmax_pixel = xmax - 1
-            ymax_pixel = ymax - 1
-
-            # Number of pixels in the displayed region
-            width = xmax_pixel - xmin + 1
-            height = ymax_pixel - ymin + 1
-
-            # Generate integer pixel coordinates
-            if width <= 15:
-
-                xticks = np.arange(
-                    xmin,
-                    xmax_pixel + 1
-                )
-
-            else:
-
-                xticks = np.linspace(
-                    xmin,
-                    xmax_pixel,
-                    15
-                ).round().astype(int)
-
-                xticks = np.unique(xticks)
-
-            if height <= 15:
-
-                yticks = np.arange(
-                    ymin,
-                    ymax_pixel + 1
-                )
-
-            else:
-
-                yticks = np.linspace(
-                    ymin,
-                    ymax_pixel,
-                    15
-                ).round().astype(int)
-
-                yticks = np.unique(yticks)
-
-            # Place ticks at the center of each pixel
-            ax.set_xticks(xticks + 0.5)
-            ax.set_yticks(yticks + 0.5)
-
-            # Show all labels for small images
-            if width <= 15:
-
-                ax.set_xticklabels([
-                    str(value) for value in xticks
-                ])
-
-            else:
-
-                # Show only 3 labels
-                xlabels = np.linspace(
-                    0,
-                    len(xticks) - 1,
-                    3
-                ).round().astype(int)
-
-                # Always show zero when present
-                zero_index = np.where(xticks == 0)[0]
-
-                if len(zero_index) > 0:
-
-                    xlabels = np.unique(
-                        np.append(
-                            xlabels,
-                            zero_index[0]
-                        )
-                    )
-
-                ax.set_xticklabels([
-                    str(xticks[i]) if i in xlabels else ""
-                    for i in range(len(xticks))
-                ])
-
-            if height <= 15:
-
-                ax.set_yticklabels([
-                    str(value) for value in yticks
-                ])
-
-            else:
-
-                # Show only 3 labels
-                ylabels = np.linspace(
-                    0,
-                    len(yticks) - 1,
-                    3
-                ).round().astype(int)
-
-                # Always show zero when present
-                zero_index = np.where(yticks == 0)[0]
-
-                if len(zero_index) > 0:
-
-                    ylabels = np.unique(
-                        np.append(
-                            ylabels,
-                            zero_index[0]
-                        )
-                    )
-
-                ax.set_yticklabels([
-                    str(yticks[i]) if i in ylabels else ""
-                    for i in range(len(yticks))
-                ])
-
-            # Remove plot borders
-            for spine in ax.spines.values():
-                spine.set_visible(False)
-
-        else:
-
-            # Remove ticks and labels
-            ax.set_xticks([])
-            ax.set_yticks([])
-
-            ax.set_xlabel("")
-            ax.set_ylabel("")
-
-            # Keep the boundary of the image/plot
-            for spine in ax.spines.values():
-
-                spine.set_visible(True)
-                spine.set_linewidth(0.8)
-
-        ax.set_aspect("equal")
-
-        plt.tight_layout(pad=0)
-
-        plt.show()
+            self._style_axes(ax, region, show_scale)
+            plt.show()
 
     def plot_asymmetric_gradient_field(
         self,
@@ -2216,8 +1958,8 @@ class GPA:
 
         show_scale : bool, default=True
             If True, display the x and y axes, including tick marks
-            and labels. If False, hide the ticks and labels while
-            preserving the plot area.
+            and labels, and the colour bar of the background. If False,
+            hide them while preserving the plot area.
 
         show_center : bool, default=True
             If True, display the analysis center used to identify
@@ -2235,279 +1977,31 @@ class GPA:
             & ((gx != 0) | (gy != 0))
         )
 
-        has_vectors = np.any(valid)
+        if not np.any(valid):
+            print("No asymmetric gradient vectors remaining.")
+            return
 
-        # Coordinate grid
-        y, x = np.mgrid[
-            0:self.rows,
-            0:self.cols
-        ]
-
+        y, x = np.mgrid[0:self.rows, 0:self.cols]
         x = x + 0.5
         y = y + 0.5
 
-        # Determine plotting region
-        if max(self.rows, self.cols) > 50 and has_vectors:
+        u, v = self._vector_components(gx, gy, fixed_length)
 
-            rows, cols = np.where(valid)
+        region = self._plot_region(valid)
 
-            margin = 2
+        with plt.rc_context(self.STYLE):
+            fig, ax = self._new_figure(region)
 
-            ymin = max(rows.min() - margin, 0)
-            ymax = min(rows.max() + margin + 1, self.rows)
+            if show_image:
+                self._draw_image(ax, region, show_scale)
 
-            xmin = max(cols.min() - margin, 0)
-            xmax = min(cols.max() + margin + 1, self.cols)
-
-        else:
-
-            ymin = 0
-            ymax = self.rows
-
-            xmin = 0
-            xmax = self.cols
-
-        # Normalize vectors if requested
-        if has_vectors:
-
-            if fixed_length:
-
-                magnitude = np.sqrt(gx**2 + gy**2)
-
-                # Avoid division by zero
-                magnitude[magnitude == 0] = 1
-
-                scale = 0.5
-
-                u = (gx / magnitude) * scale
-                v = (gy / magnitude) * scale
-
-            else:
-
-                max_gx = np.max(np.abs(gx))
-                max_gy = np.max(np.abs(gy))
-
-                factor = 1.0 / (
-                    2.0 * np.sqrt(
-                        max_gx**2 +
-                        max_gy**2
-                    )
-                )
-
-                u = gx * factor
-                v = gy * factor
-
-        else:
-
-            print("No asymmetric gradient vectors remaining.")
-
-            return
-
-        # Figure
-        fig, ax = plt.subplots(figsize=(5, 5))
-
-        # Background image
-        if show_image:
-
-            ax.imshow(
-                self.matrix[ymin:ymax, xmin:xmax],
-                cmap="gray",
-                origin="lower",
-                extent=[
-                    xmin,
-                    xmax,
-                    ymin,
-                    ymax
-                ]
+            self._draw_arrows(
+                ax, x[valid], y[valid], u[valid], v[valid], color,
+                span=max(region[1] - region[0], region[3] - region[2]),
             )
 
-        # Asymmetric gradient vectors
-        ax.quiver(
-            x[valid],
-            y[valid],
-            u[valid],
-            v[valid],
-            color=color,
-            angles="xy",
-            scale_units="xy",
-            scale=1
-        )
+            if show_center:
+                self._draw_center(ax)
 
-        # Analysis center
-        if show_center:
-
-            ax.scatter(
-                self.cx + 0.5,
-                self.cy + 0.5,
-                marker="x",
-                color="blue",
-                s=50,
-                linewidths=2,
-                zorder=4
-            )
-
-        # Plot limits
-        margin = 0.5
-
-        ax.set_xlim(
-            xmin - margin,
-            xmax + margin
-        )
-
-        ax.set_ylim(
-            ymin - margin,
-            ymax + margin
-        )
-
-        # Scale and ticks
-        if show_scale:
-
-            ax.set_xlabel("x [pixel]")
-            ax.set_ylabel("y [pixel]")
-
-            # Last pixel in the displayed region
-            xmax_pixel = xmax - 1
-            ymax_pixel = ymax - 1
-
-            # Number of pixels in the displayed region
-            width = xmax_pixel - xmin + 1
-            height = ymax_pixel - ymin + 1
-
-            # Generate integer pixel coordinates
-            if width <= 15:
-
-                xticks = np.arange(
-                    xmin,
-                    xmax_pixel + 1
-                )
-
-            else:
-
-                xticks = np.linspace(
-                    xmin,
-                    xmax_pixel,
-                    15
-                ).round().astype(int)
-
-                xticks = np.unique(xticks)
-
-            if height <= 15:
-
-                yticks = np.arange(
-                    ymin,
-                    ymax_pixel + 1
-                )
-
-            else:
-
-                yticks = np.linspace(
-                    ymin,
-                    ymax_pixel,
-                    15
-                ).round().astype(int)
-
-                yticks = np.unique(yticks)
-
-            # Place ticks at the center of each pixel
-            ax.set_xticks(xticks + 0.5)
-            ax.set_yticks(yticks + 0.5)
-
-            # Show all labels for small images
-            if width <= 15:
-
-                ax.set_xticklabels([
-                    str(value)
-                    for value in xticks
-                ])
-
-            else:
-
-                # Show only 3 labels
-                xlabels = np.linspace(
-                    0,
-                    len(xticks) - 1,
-                    3
-                ).round().astype(int)
-
-                # Always show zero when present
-                zero_index = np.where(
-                    xticks == 0
-                )[0]
-
-                if len(zero_index) > 0:
-
-                    xlabels = np.unique(
-                        np.append(
-                            xlabels,
-                            zero_index[0]
-                        )
-                    )
-
-                ax.set_xticklabels([
-                    str(xticks[i])
-                    if i in xlabels
-                    else ""
-                    for i in range(len(xticks))
-                ])
-
-            if height <= 15:
-
-                ax.set_yticklabels([
-                    str(value)
-                    for value in yticks
-                ])
-
-            else:
-
-                # Show only 3 labels
-                ylabels = np.linspace(
-                    0,
-                    len(yticks) - 1,
-                    3
-                ).round().astype(int)
-
-                # Always show zero when present
-                zero_index = np.where(
-                    yticks == 0
-                )[0]
-
-                if len(zero_index) > 0:
-
-                    ylabels = np.unique(
-                        np.append(
-                            ylabels,
-                            zero_index[0]
-                        )
-                    )
-
-                ax.set_yticklabels([
-                    str(yticks[i])
-                    if i in ylabels
-                    else ""
-                    for i in range(len(yticks))
-                ])
-
-            # Remove plot borders
-            for spine in ax.spines.values():
-                spine.set_visible(False)
-
-        else:
-
-            # Remove ticks and labels
-            ax.set_xticks([])
-            ax.set_yticks([])
-
-            ax.set_xlabel("")
-            ax.set_ylabel("")
-
-            # Keep the plot boundary
-            for spine in ax.spines.values():
-
-                spine.set_visible(True)
-                spine.set_linewidth(0.8)
-
-        ax.set_aspect("equal")
-
-        plt.tight_layout(pad=0)
-
-        plt.show()
+            self._style_axes(ax, region, show_scale)
+            plt.show()
