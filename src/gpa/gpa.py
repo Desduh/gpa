@@ -155,13 +155,16 @@ class GPA:
 
     def evaluate(
         self,
-        magnitude_threshold=0.01,
+        magnitude_threshold=None,
         magnitude_tolerance=0.25,
         angle_tolerance=15,
         radial_distance_tolerance=0.5,
         symmetric_position_tolerance=0.5,
         mask=None,
         moments=["G1", "G2", "G3", "G4"],
+        symmetry_method="greedy",
+        noise_sigma=None,
+        noise_threshold=None,
     ):
         """
         Perform Gradient Pattern Analysis (GPA) and compute the selected
@@ -172,9 +175,13 @@ class GPA:
 
         Parameters
         ----------
-        magnitude_threshold : float, optional
-            Minimum gradient magnitude threshold, expressed as a fraction
-            of the maximum gradient magnitude.
+        magnitude_threshold : float or None, optional
+            Minimum gradient magnitude, as a fraction (0 to 1) of the maximum
+            gradient magnitude inside the mask: a vector is analysed only if
+            ``|grad| / max|grad| > magnitude_threshold``.
+            If ``None`` (default), it is 0.01 when ``noise_sigma`` is not given
+            (original behaviour) and 0 when it is given, so that only the
+            noise threshold is applied. An explicit value is always applied.
 
         magnitude_tolerance : float, optional
             Tolerance for the difference between the magnitudes of two
@@ -195,6 +202,38 @@ class GPA:
         mask : numpy.ndarray, optional
             Binary mask defining the valid image region. If ``None``, the
             entire image is considered.
+
+        noise_sigma : float or None, optional
+            Standard deviation of the noise of the input matrix, in the same
+            units as the matrix (for images, the background rms). If given,
+            it switches on a second threshold expressed in units of noise: a
+            vector is analysed only if
+
+                |grad| > noise_threshold * noise_sigma / sqrt(2),
+
+            where ``noise_sigma / sqrt(2)`` is the standard deviation of each
+            gradient component that white noise produces with central
+            differences.
+
+        noise_threshold : float or None, optional
+            Number of noise standard deviations used with ``noise_sigma``
+            (``None`` means 3). Passing it without ``noise_sigma`` has no
+            effect and issues a warning.
+
+        symmetry_method : {"greedy", "best"}, optional
+            How approximately symmetric vectors are found.
+
+            - ``"greedy"`` (default, original behaviour): pixels are grouped by
+              integer radial distance and each vector is paired with the FIRST
+              candidate (in an arbitrary pixel order) that passes the tests; the
+              pair is then removed. The result depends on the pixel order and on
+              ``radial_distance_tolerance``.
+            - ``"best"``: a vector is removed if ANY candidate pixel within
+              ``symmetric_position_tolerance`` of its reflection 2c - p passes the
+              magnitude and angle tests. The relation is symmetric (if q is a
+              partner of p, p is a partner of q), so there is no pairing order,
+              no radial grouping (``radial_distance_tolerance`` is ignored) and
+              the computation is fully vectorized.
 
         moments : list of str, tuple of str, str, or None, optional
             GPA moments to compute. Valid options are ``"G1"``, ``"G2"``,
@@ -221,10 +260,26 @@ class GPA:
         if moments is None:
             moments = ["G1", "G2", "G3", "G4"]
 
-        if magnitude_threshold is None:
-            raise ValueError(
-                "magnitude_threshold must be provided."
+        if noise_sigma is not None:
+            noise_sigma = float(noise_sigma)
+            if not np.isfinite(noise_sigma) or noise_sigma <= 0:
+                raise ValueError(
+                    "noise_sigma must be a finite positive number."
+                )
+            if noise_threshold is None:
+                noise_threshold = 3.0
+            if noise_threshold < 0:
+                raise ValueError(
+                    "noise_threshold must be non-negative."
+                )
+        elif noise_threshold is not None:
+            warnings.warn(
+                "noise_threshold has no effect without noise_sigma.",
+                UserWarning
             )
+
+        if magnitude_threshold is None:
+            magnitude_threshold = 0.01 if noise_sigma is None else 0.0
 
         if magnitude_tolerance is None:
             raise ValueError(
@@ -302,6 +357,11 @@ class GPA:
                 dtype=np.float32
             )
 
+        if symmetry_method not in ("greedy", "best"):
+            raise ValueError(
+                "symmetry_method must be 'greedy' or 'best'."
+            )
+
         if isinstance(moments, str):
             moments = [moments]
 
@@ -332,6 +392,26 @@ class GPA:
         # corresponding magnitudes and orientations.
         self._setGradients()
 
+        # Vectors that pass the magnitude threshold(s); used by both
+        # symmetry methods and by the final count.
+        self.noise_sigma = noise_sigma
+        self.above_threshold = self._above_threshold(
+            magnitude_threshold, noise_sigma, noise_threshold
+        )
+        self.settings = {
+            "magnitude_threshold": magnitude_threshold,
+            "noise_sigma": noise_sigma,
+            "noise_threshold": (
+                noise_threshold if noise_sigma is not None else None
+            ),
+            "magnitude_tolerance": magnitude_tolerance,
+            "angle_tolerance": angle_tolerance,
+            "radial_distance_tolerance": radial_distance_tolerance,
+            "symmetric_position_tolerance": symmetric_position_tolerance,
+            "symmetry_method": symmetry_method,
+            "center": (self.cx, self.cy),
+        }
+
         # Update the image dimensions
         self.cols = len(self.matrix[0])
         self.rows = len(self.matrix)
@@ -342,28 +422,33 @@ class GPA:
         #
         # Each pixel is assigned its integer radial distance
         # from the analysis center.
-        radial_distance_map = np.array([
-            [
-                int(np.sqrt((x - self.cx)**2 + (y - self.cy)**2))
-                for x in range(self.cols)
-            ]
-            for y in range(self.rows)
-        ], dtype=np.int32)
+        yy, xx = np.indices((self.rows, self.cols))
+        radial_distance_map = np.floor(
+            np.sqrt((xx - self.cx)**2 + (yy - self.cy)**2)
+        ).astype(np.int32)
 
         # Retrieve the unique radial distances present in the image
         unique_radii = np.unique(radial_distance_map).astype(np.int32)
 
         # Remove radially symmetric gradient vectors,
         # producing the asymmetric gradient field.
-        self._update_asymmetric_mat(
-            unique_radii,
-            radial_distance_map,
-            magnitude_threshold,
-            magnitude_tolerance,
-            angle_tolerance,
-            radial_distance_tolerance,
-            symmetric_position_tolerance
-        )
+        if symmetry_method == "best":
+            self._update_asymmetric_mat_best(
+                magnitude_threshold,
+                magnitude_tolerance,
+                angle_tolerance,
+                symmetric_position_tolerance
+            )
+        else:
+            self._update_asymmetric_mat(
+                unique_radii,
+                radial_distance_map,
+                magnitude_threshold,
+                magnitude_tolerance,
+                angle_tolerance,
+                radial_distance_tolerance,
+                symmetric_position_tolerance
+            )
 
         # Compute the requested GPA moments
         results = {}
@@ -498,44 +583,13 @@ class GPA:
             gradient components, respectively.
         """
 
-        # Image dimensions
-        h, w = matrix.shape
-
-        # Allocate the gradient component arrays
-        dx = np.zeros((h, w), dtype=np.float32)
-        dy = np.zeros((h, w), dtype=np.float32)
-
-        # Compute the gradient at each pixel
-        for j in range(h):
-            for i in range(w):
-
-                # Vertical gradient (∂I/∂y)
-                #
-                # Use central differences for interior pixels.
-                if 0 < j < h - 1:
-                    dy[j, i] = (matrix[j + 1, i] - matrix[j - 1, i]) / 2.0
-
-                # Use forward differences along the top boundary.
-                elif j < h - 1:
-                    dy[j, i] = matrix[j + 1, i] - matrix[j, i]
-
-                # Use backward differences along the bottom boundary.
-                elif j > 0:
-                    dy[j, i] = matrix[j, i] - matrix[j - 1, i]
-
-                # Horizontal gradient (∂I/∂x)
-                #
-                # Use central differences for interior pixels.
-                if 0 < i < w - 1:
-                    dx[j, i] = (matrix[j, i + 1] - matrix[j, i - 1]) / 2.0
-
-                # Use forward differences along the left boundary.
-                elif i < w - 1:
-                    dx[j, i] = matrix[j, i + 1] - matrix[j, i]
-
-                # Use backward differences along the right boundary.
-                elif i > 0:
-                    dx[j, i] = matrix[j, i] - matrix[j, i - 1]
+        # np.gradient uses exactly the same scheme (edge_order=1):
+        # central differences inside, forward/backward differences
+        # on the borders. Vectorized replacement of the original loops.
+        m = np.asarray(matrix, dtype=np.float32)
+        dy, dx = np.gradient(m)
+        dy = dy.astype(np.float32)
+        dx = dx.astype(np.float32)
 
         return dy, dx
 
@@ -647,6 +701,7 @@ class GPA:
         mods = self.mods
         phases = self.phases
         max_grad = self.maxGrad
+        above = self.above_threshold
 
         # Flat image (no gradient anywhere): nothing to analyse.
         # Avoids 0/0 = NaN in the magnitude normalization below.
@@ -723,9 +778,7 @@ class GPA:
 
                 # Remove vectors below the magnitude threshold.
 
-                if (
-                    mods[py, px] / max_grad
-                ) <= magnitude_threshold:
+                if not above[py, px]:
 
                     gx[py, px] = np.float32(0.0)
                     gy[py, px] = np.float32(0.0)
@@ -800,9 +853,7 @@ class GPA:
                     # Only compare vectors that are also above
                     # the magnitude threshold.
 
-                    if (
-                        mods[py2, px2] / max_grad
-                    ) <= magnitude_threshold:
+                    if not above[py2, px2]:
                         continue
 
                     if (
@@ -879,9 +930,7 @@ class GPA:
 
                 # Ignore vectors below the magnitude threshold.
 
-                if (
-                    mods[j, i] / max_grad
-                ) <= magnitude_threshold:
+                if not above[j, i]:
                     continue
 
                 self.totalVet += 1
@@ -917,6 +966,119 @@ class GPA:
             )
 
 
+
+    def _update_asymmetric_mat_best(
+        self,
+        magnitude_threshold,
+        magnitude_tolerance,
+        angle_tolerance,
+        symmetric_position_tolerance
+    ):
+        """
+        Vectorized, order-independent removal of symmetric gradient vectors.
+
+        For every valid vector v(p) (inside the mask and above
+        ``magnitude_threshold``), the candidates are the pixels q whose
+        coordinates lie within ``symmetric_position_tolerance`` (per axis) of
+        the reflected position p' = 2c - p, as in the original method. v(p) is
+        removed if AT LEAST ONE valid candidate satisfies
+
+            | |v(p)| - |v(q)| | <= magnitude_tolerance * max|v|
+            | angle(v(p), v(q)) - pi | <= angle_tolerance.
+
+        The test is symmetric in p and q, so the result does not depend on the
+        order in which pixels are visited and there is no greedy pairing.
+        """
+        mask = np.asarray(self.mask) != 0
+        max_grad = self.maxGrad
+
+        if not np.isfinite(max_grad) or max_grad <= 0:
+            self.removedP = np.empty((0, 2), dtype=np.int32)
+            self.nremovedP = np.empty((0, 2), dtype=np.int32)
+            self.totalVet = 0
+            self.totalAssimetric = 0
+            return
+
+        gx = self.gradient_dx
+        gy = self.gradient_dy
+        mods = self.mods
+        phases = self.phases
+
+        ang_tol = np.float32(np.deg2rad(max(angle_tolerance, 1)))
+        T = float(symmetric_position_tolerance)
+
+        valid = mask & self.above_threshold
+
+        rows, cols = mods.shape
+        yy, xx = np.indices((rows, cols))
+        tx = 2.0 * self.cx - xx
+        ty = 2.0 * self.cy - yy
+        bx = np.floor(tx).astype(np.int64)
+        by = np.floor(ty).astype(np.int64)
+        r = int(np.ceil(T)) + 1
+
+        symmetric = np.zeros((rows, cols), dtype=bool)
+
+        for oy in range(-r, r + 1):
+            qy = by + oy
+            near_y = np.abs(qy - ty) <= T + 1e-9
+            for ox in range(-r, r + 1):
+                qx = bx + ox
+                ok = (
+                    near_y
+                    & (np.abs(qx - tx) <= T + 1e-9)
+                    & (qx >= 0) & (qx < cols)
+                    & (qy >= 0) & (qy < rows)
+                    & valid
+                )
+                if not ok.any():
+                    continue
+                qyc = np.clip(qy, 0, rows - 1)
+                qxc = np.clip(qx, 0, cols - 1)
+                ok &= valid[qyc, qxc] & ~((qyc == yy) & (qxc == xx))
+
+                same_mod = (
+                    np.abs(mods - mods[qyc, qxc])
+                    <= magnitude_tolerance * max_grad
+                )
+                d = np.abs(phases - phases[qyc, qxc])
+                d = np.minimum(d, 2 * np.pi - d)
+                opposite = np.abs(d - np.pi) <= ang_tol
+
+                symmetric |= ok & same_mod & opposite
+
+        # Same bookkeeping as the original method.
+        removed_low = mask & ~valid
+        self.gradient_asymmetric_dx = gx.copy()
+        self.gradient_asymmetric_dy = gy.copy()
+        zero = removed_low | symmetric
+        self.gradient_asymmetric_dx[zero] = np.float32(0.0)
+        self.gradient_asymmetric_dy[zero] = np.float32(0.0)
+
+        self.symmetric_map = symmetric
+        self.removedP = np.argwhere(symmetric).astype(np.int32)
+        self.nremovedP = np.argwhere(valid & ~symmetric).astype(np.int32)
+        self.totalVet = int(valid.sum())
+        self.totalAssimetric = int(len(self.nremovedP))
+
+    def _above_threshold(self, magnitude_threshold, noise_sigma,
+                         noise_threshold):
+        """
+        Boolean map of the vectors that pass the magnitude threshold
+        (fraction of the maximum) and, if ``noise_sigma`` is given, the
+        noise threshold.
+        """
+        mods = self.mods
+        max_grad = self.maxGrad
+        if not np.isfinite(max_grad) or max_grad <= 0:
+            return np.zeros(mods.shape, dtype=bool)
+        # Same float32 operation as the original element-wise test,
+        # so the default is bit-for-bit identical.
+        above = (mods / max_grad) > magnitude_threshold
+        if noise_sigma is not None:
+            sigma_grad = np.float32(noise_sigma / np.sqrt(2.0))
+            above &= mods > np.float32(noise_threshold) * sigma_grad
+        return above
 
     def _angleDifference(self, a1, a2):
         diff = abs(a1-a2)
@@ -1079,7 +1241,7 @@ class GPA:
         # vector inside the mask below magnitude_threshold): G2 is undefined.
         if self.totalVet == 0:
             warnings.warn(
-                "No valid gradient vectors above magnitude_threshold "
+                "No valid gradient vectors above the magnitude threshold(s) "
                 "inside the mask; G2 is undefined and NaN is returned.",
                 UserWarning
             )
@@ -1102,11 +1264,273 @@ class GPA:
 
     
     def _G3(self):
-            
-        return
+        """
+        Compute the third Gradient Pattern Analysis (GPA) moment (phase).
+
+        This is the "enhanced" G3, based on the alignment between the phase
+        of each asymmetric gradient vector and its position with respect to
+        the analysis (symmetry) center:
+
+            G3 = 1/2 · ( VA/V + (1 / (2·VA)) · Σ_i (u_i · v_i + 1) )
+
+        where
+
+            VA  = number of remaining asymmetric gradient vectors,
+            V   = total number of valid gradient vectors,
+            u_i = (cos φ_i, sin φ_i), unit vector of the gradient phase φ_i,
+            v_i = (cos θ_i, sin θ_i), unit vector pointing from the analysis
+                  center (cx, cy) to the position of vector i.
+
+        The dot product u_i · v_i is +1 when the vector points along its
+        position relative to the center (outwards), 0 when they are
+        perpendicular and -1 when they are opposite (inwards). It replaces
+        the classical phase term Σ φ_i / 2π, which jumps for angles close
+        to 0 and 2π. The sum term lies in [0, 1], so the published G3 lies
+        in [0, 1].
+
+        Scale used here: [0, 2]
+        -----------------------
+        To match G1 and G2 (G2 in this class is the classical
+        G2 = (VA/V)(2 - D), bounded in [0, 2]), this method returns
+
+            G3 = 2 · G3_published = VA/V + (1 / (2·VA)) · Σ_i (u_i · v_i + 1)
+
+        This mirrors the thesis, where the normalized G2 is the classical
+        one divided by 2 (Sautter, 2023, Sec. 2.3, after Eq. 2.5). The
+        value on the published [0, 1] scale is stored in
+        ``self.G3_normalized``. Reference values on this [0, 2] scale:
+        laminar and random patterns -> 1.5 (thesis Tables 2.2 and 2.3 give
+        0.750 on the [0, 1] scale); all vectors asymmetric and pointing
+        away from the center -> 2; all pointing towards it -> 1.
+
+        Notes
+        -----
+        - The "+1" is inside the sum, as written explicitly in the GPA
+          tutorial (Sautter, 2023, Eq. 3). Eq. 2.6 of the thesis, Eq. 19 of
+          the Incremental GPA preprint and Eq. A3 of Barauna et al. (2024)
+          print it without brackets; only the bracketed reading reproduces
+          the values the thesis tabulates (Tables 2.2 and 2.3: G3 = 0.750
+          for laminar and random patterns).
+        - A vector located exactly at the center has no defined direction
+          θ_i; its dot product is taken as 0.
+        - If no asymmetric vector remains (VA = 0) the sum term is 0/0; it
+          is taken as 0, so G3 = 0 (consistent with G2 = 0).
+
+        References
+        ----------
+        Sautter, R. A., & Rosa, R. R. (2023).
+        "A Short Tutorial on Gradient Pattern Analysis for Visual
+        Computing." Abstract submitted to ICCV 2023, Paris.
+        (Eq. 3, bracketed form used here)
+
+        Sautter, R. A. (2023).
+        "Gradient Pattern Analysis: Enhancements and Applications Including
+        the Influence of Noise on Pattern Formation."
+        Doctoral thesis (Applied Computing), INPE, São José dos Campos.
+        sid.inpe.br/mtc-m21d/2023/08.22.19.06-TDI.
+        http://urlib.net/8JMKD3MGP3W34T/49M7R4L  (Eq. 2.6)
+
+        Sautter, R. A., Rosa, R. R., & Pontes, J. R. M. (2023).
+        "Incremental Gradient Pattern Analysis of Stochastic Complex
+        Ginzburg-Landau Dynamics." Preprint, dated June 23, 2023.
+        (Eq. 19, Sec. IV.B "Enhanced G3")
+
+        Barauna, L. O., Sautter, R. A., Rosa, R. R., Rempel, E. L., &
+        Frery, A. C. (2024).
+        "Characterizing Complex Spatiotemporal Patterns from Entropy
+        Measures." Entropy, 26(6), 508.
+        https://doi.org/10.3390/e26060508  (Eq. A3)
+
+        Returns
+        -------
+        float
+            The third GPA moment (G3).
+        """
+
+        # Count the remaining asymmetric gradient vectors.
+        if len(self.nremovedP) > 0:
+            self.totalAssimetric = len(self.nremovedP[:, 0])
+        else:
+            self.totalAssimetric = 0
+
+        # No valid gradient vectors: G3 is undefined (same rule as G2).
+        if self.totalVet == 0:
+            warnings.warn(
+                "No valid gradient vectors above the magnitude threshold(s) "
+                "inside the mask; G3 is undefined and NaN is returned.",
+                UserWarning
+            )
+            return float("nan")
+
+        VA = self.totalAssimetric
+        V = self.totalVet
+
+        if VA == 0:
+            self.phaseAlignment = np.empty(0, dtype=np.float64)
+            self.G3_normalized = 0.0
+            return 0.0
+
+        rows = self.nremovedP[:, 0]
+        cols = self.nremovedP[:, 1]
+
+        # u_i: unit vector of the gradient phase φ_i.
+        phi = self.phases[rows, cols].astype(np.float64)
+        ux = np.cos(phi)
+        uy = np.sin(phi)
+
+        # v_i: unit vector from the analysis center to the pixel.
+        px = cols.astype(np.float64) - self.cx
+        py = rows.astype(np.float64) - self.cy
+        r = np.sqrt(px**2 + py**2)
+
+        with np.errstate(invalid="ignore", divide="ignore"):
+            vx = np.where(r > 0, px / r, 0.0)
+            vy = np.where(r > 0, py / r, 0.0)
+
+        # u_i · v_i for each asymmetric vector (kept for inspection).
+        self.phaseAlignment = ux * vx + uy * vy
+
+        # Value on the published [0, 1] scale (thesis Eq. 2.6), kept for
+        # direct comparison with Tables 2.2 and 2.3 of the thesis.
+        self.G3_normalized = 0.5 * (
+            VA / V
+            + (self.phaseAlignment + 1.0).sum() / (2.0 * VA)
+        )
+
+        # Returned value on the [0, 2] scale of G1 and G2:
+        #
+        # G3 = 2 · G3_normalized = VA/V + (1/(2·VA)) · Σ (u_i · v_i + 1)
+        G3 = 2.0 * self.G3_normalized
+
+        return float(G3)
+
     def _G4(self):
-            
-        return
+        """
+        Compute the fourth Gradient Pattern Analysis (GPA) moment
+        (complex entropic form).
+
+        Each asymmetric gradient vector is written as a complex number that
+        combines its modulus (G2) and its phase (G3):
+
+            z_i = |v_i| · exp(i·φ_i) = Gx_i + i·Gy_i
+
+        The complex numbers are normalized by their sum,
+
+            z = Σ_i z_i,    p_i = z_i / z,
+
+        and G4 is the modulus of the complex Shannon entropy of the p_i:
+
+            G4 = | - Σ_i p_i · ln(p_i) |
+
+        where the sums run over the VA asymmetric vectors.
+
+        Interpretation
+        --------------
+        - Laminar pattern (all z_i equal): p_i = 1/VA and G4 = ln(VA).
+        - G4 is not bounded: it grows with the number of asymmetric vectors
+          and cannot be put on the [0, 2] scale of G1, G2 and G3.
+        - When the asymmetric vectors nearly cancel each other
+          (|z| ≈ 0), the p_i become very large and G4 is unstable; in that
+          case NaN is returned with a warning.
+
+        Notes
+        -----
+        - The complex logarithm uses the principal branch (numpy.log), with
+          the phase of p_i in (-π, π]. The value depends on this choice.
+        - The thesis (Eq. 2.7) keeps the complex value with the minus sign;
+          Barauna et al. (2024, Eq. A4) take its modulus. Both give the same
+          real number, returned here. The complex value is stored in
+          ``self.G4_complex``.
+        - Vectors with z_i = 0 contribute 0 (convention 0·ln 0 = 0).
+        - If no asymmetric vector remains (VA = 0), G4 = 0, consistent with
+          G2 and G3.
+
+        References
+        ----------
+        Ramos, F. M., Rosa, R. R., Rodrigues Neto, C., & Zanandrea, A. (2000).
+        "Generalized complex entropic form for gradient pattern analysis of
+        spatio-temporal dynamics."
+        Physica A: Statistical Mechanics and its Applications, 283(1-2),
+        171-174.  (complex entropic form)
+
+        Rosa, R. R., et al. (2003).
+        "Gradient pattern analysis of structural dynamics: application to
+        molecular system relaxation."
+        Brazilian Journal of Physics, 33.  (normalization z = Σ z_i, as
+        attributed by Sautter, 2023)
+
+        Sautter, R. A. (2023).
+        "Gradient Pattern Analysis: Enhancements and Applications Including
+        the Influence of Noise on Pattern Formation."
+        Doctoral thesis (Applied Computing), INPE, São José dos Campos.
+        http://urlib.net/8JMKD3MGP3W34T/49M7R4L  (Eq. 2.7)
+
+        Barauna, L. O., Sautter, R. A., Rosa, R. R., Rempel, E. L., &
+        Frery, A. C. (2024).
+        "Characterizing Complex Spatiotemporal Patterns from Entropy
+        Measures." Entropy, 26(6), 508.
+        https://doi.org/10.3390/e26060508  (Eqs. 5 and A4, modulus form)
+
+        Returns
+        -------
+        float
+            The fourth GPA moment (G4).
+        """
+
+        # Count the remaining asymmetric gradient vectors.
+        if len(self.nremovedP) > 0:
+            self.totalAssimetric = len(self.nremovedP[:, 0])
+        else:
+            self.totalAssimetric = 0
+
+        # No valid gradient vectors: G4 is undefined (same rule as G2/G3).
+        if self.totalVet == 0:
+            warnings.warn(
+                "No valid gradient vectors above the magnitude threshold(s) "
+                "inside the mask; G4 is undefined and NaN is returned.",
+                UserWarning
+            )
+            self.G4_complex = complex("nan")
+            return float("nan")
+
+        if self.totalAssimetric == 0:
+            self.G4_complex = 0j
+            return 0.0
+
+        rows = self.nremovedP[:, 0]
+        cols = self.nremovedP[:, 1]
+
+        # z_i = |v_i| exp(i φ_i) = Gx + i Gy
+        z_i = (
+            self.gradient_asymmetric_dx[rows, cols].astype(np.float64)
+            + 1j * self.gradient_asymmetric_dy[rows, cols].astype(np.float64)
+        )
+
+        # Normalization by the sum of all asymmetric vectors.
+        z = z_i.sum()
+
+        # Vectors that cancel out: z ≈ 0 makes p_i = z_i / z diverge.
+        sum_modulus = np.abs(z_i).sum()
+        if sum_modulus <= 0 or np.abs(z) <= 1e-12 * sum_modulus:
+            warnings.warn(
+                "The asymmetric gradient vectors cancel out (|Σ z_i| ≈ 0); "
+                "G4 is undefined and NaN is returned.",
+                UserWarning
+            )
+            self.G4_complex = complex("nan")
+            return float("nan")
+
+        p = z_i / z
+
+        # Convention 0·ln(0) = 0.
+        nonzero = p != 0
+        entropy = -np.sum(p[nonzero] * np.log(p[nonzero]))
+
+        # Complex value (thesis, Eq. 2.7) and its modulus (Barauna, Eq. A4).
+        self.G4_complex = complex(entropy)
+        G4 = np.abs(entropy)
+
+        return float(G4)
 
     def _vectorialVariety(self):
         """
