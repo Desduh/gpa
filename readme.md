@@ -22,7 +22,7 @@ pip install -e ".[test]"
 
 ### Requirements
 
-- Python >= 3.9
+- Python >= 3.10
 - NumPy >= 1.22
 - SciPy >= 1.8
 - Matplotlib >= 3.5

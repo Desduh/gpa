@@ -10,7 +10,7 @@ readme = "readme.md"
 authors = [
     {name = "Carlos Eduardo Falandes"}
 ]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.22",
     "scipy>=1.8",
