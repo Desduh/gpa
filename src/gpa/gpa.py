@@ -2,8 +2,39 @@ import warnings
 import numpy as np
 from math import atan2, sqrt, pi
 from scipy.spatial import Delaunay
+from scipy import ndimage as ndi
 import matplotlib.pyplot as plt
 from numpy.typing import NDArray
+
+
+class GPAWarning(UserWarning):
+    """Warning issued by the GPA class."""
+
+
+def _format_gpa_warning(message, category, filename, lineno, line=None):
+    if issubclass(category, GPAWarning):
+        return f"WARNING: {message} [gpa]\n"
+    return _format_gpa_warning._original(
+        message, category, filename, lineno, line
+    )
+
+
+# Install the formatter only once (safe with importlib.reload).
+if not getattr(warnings.formatwarning, "_is_gpa_formatter", False):
+    _format_gpa_warning._original = warnings.formatwarning
+    _format_gpa_warning._is_gpa_formatter = True
+    warnings.formatwarning = _format_gpa_warning
+
+
+def _warn(message, tag=None, stacklevel=3):
+    """
+    Issue a GPAWarning. ``tag`` (e.g. the moment or the parameter name)
+    is shown in brackets before the message. ``stacklevel`` points the
+    warning at the user's call, so filters work per call site.
+    """
+    if tag:
+        message = f"[{tag}] {message}"
+    warnings.warn(GPAWarning(message), stacklevel=stacklevel)
 
 
 
@@ -139,14 +170,14 @@ class GPA:
 
     def evaluate(
         self,
-        magnitude_threshold=None,
-        magnitude_tolerance=0.25,
+        magnitude_threshold=0,
+        magnitude_tolerance=0,
         angle_tolerance=15,
-        radial_distance_tolerance=0.5,
-        symmetric_position_tolerance=0.5,
+        # radial_distance_tolerance=0.5,
+        symmetric_position_tolerance=1,
         mask=None,
         moments=["G1", "G2", "G3", "G4"],
-        symmetry_method="greedy",
+        # symmetry_method="greedy",
         noise_sigma=None,
         noise_threshold=None,
     ):
@@ -159,111 +190,161 @@ class GPA:
 
         Parameters
         ----------
-        magnitude_threshold : float or None, optional
+        magnitude_threshold : float, default 0
             Minimum gradient magnitude, as a fraction (0 to 1) of the maximum
             gradient magnitude inside the mask: a vector is analysed only if
             ``|grad| / max|grad| > magnitude_threshold``.
-            If ``None`` (default), it is 0.01 when ``noise_sigma`` is not given
-            (original behaviour) and 0 when it is given, so that only the
-            noise threshold is applied. An explicit value is always applied.
 
-        magnitude_tolerance : float, optional
-            Tolerance for the difference between the magnitudes of two
-            gradient vectors, expressed as a fraction of the maximum
+        magnitude_tolerance : float, default 0
+            Maximum difference between the magnitudes of two gradient vectors
+            for them to be considered symmetric, as a fraction of the maximum
             gradient magnitude.
 
-        angle_tolerance : float, optional
+        angle_tolerance : float, default 15
             Angular tolerance, in degrees, for considering two gradient
             vectors approximately opposite.
 
-        radial_distance_tolerance : float, optional
-            Tolerance for grouping pixels with similar radial distances.
+        symmetric_position_tolerance : float, default 1
+            Tolerance, in pixels along each axis, around the mirrored
+            position ``2c - p`` where a symmetric partner is searched.
 
-        symmetric_position_tolerance : float, optional
-            Tolerance, in pixels, for considering two pixels approximately
-            symmetric with respect to the analysis center.
-
-        mask : numpy.ndarray, optional
+        mask : numpy.ndarray or None, default None
             Binary mask defining the valid image region. If ``None``, the
             entire image is considered.
 
-        noise_sigma : float or None, optional
+        moments : str, list or tuple of str, or None, default all
+            GPA moments to compute: ``"G1"``, ``"G2"``, ``"G3"`` and/or
+            ``"G4"``. If ``None``, all four are computed.
+
+        noise_sigma : float, numpy.ndarray or None, default None
             Standard deviation of the noise of the input matrix, in the same
-            units as the matrix (for images, the background rms). If given,
-            it switches on a second threshold expressed in units of noise: a
-            vector is analysed only if
+            units as the matrix. Either:
 
-                |grad| > noise_threshold * noise_sigma / sqrt(2),
+            - a single value (for images, the background rms). A vector is
+              analysed only if
 
-            where ``noise_sigma / sqrt(2)`` is the standard deviation of each
-            gradient component that white noise produces with central
-            differences.
+                  |grad| > noise_threshold * noise_sigma / sqrt(2),
 
-        noise_threshold : float or None, optional
+              where ``noise_sigma / sqrt(2)`` is the standard deviation of
+              each gradient component that white noise produces with central
+              differences; or
+
+            - a 2D array with the shape of the matrix, one standard deviation
+              per pixel (the "sigma image" or weight map, as in statmorph;
+              a map in variance or inverse variance must be converted
+              first). The noise of each gradient component is propagated
+              through the finite-difference stencil,
+
+                  sigma_gx(x)^2 = (sigma(x+1)^2 + sigma(x-1)^2) / 4
+
+              (one-sided differences at the borders), and a vector is
+              analysed only if
+              ``|grad| > noise_threshold * sqrt((sigma_gx^2 + sigma_gy^2)/2)``.
+              For a constant map this equals the single-value rule inside
+              the image. Each vector is judged by the noise at its own
+              position. Pixels with a non-finite or non-positive sigma are
+              treated as bad pixels.
+
+            The per-pixel threshold is stored in ``self.gradient_noise``.
+
+        noise_threshold : float or None, default None
             Number of noise standard deviations used with ``noise_sigma``
-            (``None`` means 3). Passing it without ``noise_sigma`` has no
-            effect and issues a warning.
+            (``None`` means 3). Ignored, with a warning, without
+            ``noise_sigma``.
 
-        symmetry_method : {"greedy", "best"}, optional
-            How approximately symmetric vectors are found.
-
-            - ``"greedy"`` (default, original behaviour): pixels are grouped by
-              integer radial distance and each vector is paired with the FIRST
-              candidate (in an arbitrary pixel order) that passes the tests; the
-              pair is then removed. The result depends on the pixel order and on
-              ``radial_distance_tolerance``.
-            - ``"best"``: a vector is removed if ANY candidate pixel within
-              ``symmetric_position_tolerance`` of its reflection 2c - p passes the
-              magnitude and angle tests. The relation is symmetric (if q is a
-              partner of p, p is a partner of q), so there is no pairing order,
-              no radial grouping (``radial_distance_tolerance`` is ignored) and
-              the computation is fully vectorized.
-
-        moments : list of str, tuple of str, str, or None, optional
-            GPA moments to compute. Valid options are ``"G1"``, ``"G2"``,
-            ``"G3"``, and ``"G4"``. If ``None``, all four moments are
-            computed.
+        Bad pixels
+        ----------
+        Non-finite pixels (NaN, inf) of the matrix, and pixels with a
+        non-finite or non-positive value in a ``noise_sigma`` map, are
+        treated as bad. A bad pixel spoils the central differences of its
+        four neighbours, so the bad pixel and those neighbours are removed
+        from the analysis. They are not replaced by any value: they are
+        masked, together with their mirrored positions 2c - p, so that the
+        vectors there are not counted as asymmetric for lack of a partner
+        (``self.mask`` is updated; the mask you passed is kept in
+        ``self.user_mask``). The bad pixels are stored in
+        ``self.bad_pixels``, the pixels whose differences use them in
+        ``self.bad_pixel_footprint``, and all the pixels removed (with the
+        mirrored ones) in ``self.bad_pixel_excluded``.
 
         Returns
         -------
         dict
-            Dictionary containing the computed GPA moments, with the moment
-            names as keys.
+            The computed GPA moments, keyed by name. When G4 is requested,
+            it also holds ``"G4_complex"``, the complex entropy whose
+            modulus is G4.
 
         Raises
         ------
         ValueError
-            If a required parameter is ``None``, if a parameter has an
-            invalid value, if the mask shape does not match the input
-            matrix, or if an invalid GPA moment is requested.
-
+            If a parameter has an invalid value, if the mask shape does not
+            match the input matrix, or if an invalid moment is requested.
         TypeError
             If ``moments`` is not a string, list, tuple, or ``None``.
+
+        Warns
+        -----
+        GPAWarning
+            For parameter values that may distort the results, and when a
+            moment is undefined (NaN is returned).
         """
 
         if moments is None:
             moments = ["G1", "G2", "G3", "G4"]
 
+        # noise_sigma: a single value or a per-pixel map (sigma image).
+        noise_map = None
         if noise_sigma is not None:
-            self.noise_sigma = float(noise_sigma)
-            if not np.isfinite(self.noise_sigma) or self.noise_sigma <= 0:
-                raise ValueError(
-                    "noise_sigma must be a finite positive number."
-                )
+            if np.ndim(noise_sigma) == 0:
+                noise_sigma = float(noise_sigma)
+                if not np.isfinite(noise_sigma) or noise_sigma <= 0:
+                    raise ValueError(
+                        "noise_sigma must be a finite positive number."
+                    )
+            else:
+                noise_map = np.asarray(noise_sigma, dtype=np.float64)
+                if noise_map.shape != self.matrix.shape:
+                    raise ValueError(
+                        "A noise_sigma map must have the same shape as the "
+                        "input matrix."
+                    )
+                usable = np.isfinite(noise_map) & (noise_map > 0)
+                if not np.any(usable):
+                    raise ValueError(
+                        "The noise_sigma map has no finite positive value."
+                    )
             if noise_threshold is None:
                 noise_threshold = 3.0
             if noise_threshold < 0:
                 raise ValueError(
                     "noise_threshold must be non-negative."
                 )
-        elif noise_threshold is not None:
-            warnings.warn(
-                "noise_threshold has no effect without noise_sigma.",
-                UserWarning
-            )
+            elif noise_threshold > 5:
+                _warn(
+                    "noise_threshold is greater than 5. This may remove "
+                    "faint gradient vectors of the structure, not only noise, "
+                    "and affect the GPA results.",
+                    tag="noise_threshold",
+                    stacklevel=3
+                )
+            elif noise_threshold > 3:
+                _warn(
+                    f"noise_threshold = {noise_threshold:g} is above 3. Pure "
+                    "noise is already rare at 3 standard deviations (about "
+                    "1% of the vectors pass), so higher values mainly "
+                    "remove faint gradient vectors of the object itself "
+                    "(outskirts, arms, tidal features), which can change "
+                    "the GPA moments.",
+                    tag="noise_threshold",
+                    stacklevel=3
+                )
 
-        if magnitude_threshold is None:
-            magnitude_threshold = 0.01 if noise_sigma is None else 0.0
+        elif noise_threshold is not None:
+            _warn(
+                "noise_threshold has no effect without noise_sigma.",
+                tag="noise_threshold",
+                stacklevel=3
+            )
 
         if magnitude_tolerance is None:
             raise ValueError(
@@ -285,10 +366,10 @@ class GPA:
                 "angle_tolerance must be non-negative."
             )
 
-        if radial_distance_tolerance < 0:
-            raise ValueError(
-                "radial_distance_tolerance must be non-negative."
-            )
+        # if radial_distance_tolerance < 0:
+        #     raise ValueError(
+        #         "radial_distance_tolerance must be non-negative."
+        #     )
 
         if symmetric_position_tolerance < 0:
             raise ValueError(
@@ -296,35 +377,39 @@ class GPA:
             )
 
         if magnitude_threshold > 0.15:
-            warnings.warn(
+            _warn(
                 "magnitude_threshold is greater than 0.15. "
                 "This may remove a large number of gradient vectors "
                 "and affect the GPA results.",
-                UserWarning
+                tag="magnitude_threshold",
+                stacklevel=3
             )
 
-        if radial_distance_tolerance > 5:
-            warnings.warn(
-                "radial_distance_tolerance is greater than 5. "
-                "Large values may significantly increase computational "
-                "cost and affect the GPA results.",
-                UserWarning
-            )
+        # if radial_distance_tolerance > 5:
+        #     _warn(
+        #         "radial_distance_tolerance is greater than 5. "
+        #         "Large values may significantly increase computational "
+        #         "cost and affect the GPA results.",
+        #         tag="radial_distance_tolerance",
+        #         stacklevel=3
+        #     )
 
         if symmetric_position_tolerance > min(self.matrix.shape) / 2:
-            warnings.warn(
+            _warn(
                 "symmetric_position_tolerance is large relative to "
                 "the matrix size. This may affect the definition of "
                 "the symmetry center.",
-                UserWarning
+                tag="symmetric_position_tolerance",
+                stacklevel=3
             )
 
         if angle_tolerance > 180:
-            warnings.warn(
+            _warn(
                 "angle_tolerance is greater than 180 degrees. "
                 "This may cause a large number of gradient vectors "
                 "to be considered approximately opposite.",
-                UserWarning
+                tag="angle_tolerance",
+                stacklevel=3
             )
 
         if mask is not None:
@@ -341,10 +426,10 @@ class GPA:
                 dtype=np.float32
             )
 
-        if symmetry_method not in ("greedy", "best"):
-            raise ValueError(
-                "symmetry_method must be 'greedy' or 'best'."
-            )
+        # if symmetry_method not in ("greedy", "best"):
+        #     raise ValueError(
+        #         "symmetry_method must be 'greedy' or 'best'."
+        #     )
 
         if isinstance(moments, str):
             moments = [moments]
@@ -372,33 +457,63 @@ class GPA:
                     f"{list(available_moments.keys())}"
                 )
 
+        # Bad pixels (non-finite values of the matrix or of the noise map)
+        # and the pixels whose central differences use them.
+        self.user_mask = self.mask.copy()
+        self.bad_pixels = self._find_bad_pixels(noise_map)
+        self.bad_pixel_footprint = ndi.binary_dilation(
+            self.bad_pixels,
+            structure=ndi.generate_binary_structure(2, 1),
+        )
+        self.n_bad_pixels = int(self.bad_pixels.sum())
+        # The removed pixels are not replaced by any value: they are masked.
+        # Their mirrored positions (2c - p) are masked too, otherwise the
+        # vectors there would lose their partners and be counted as
+        # asymmetric only because of the bad pixels.
+        self.bad_pixel_excluded = self._with_mirror(self.bad_pixel_footprint)
+        self.mask = np.where(
+            self.bad_pixel_excluded, 0.0, self.mask
+        ).astype(np.float32)
+
+        if self.n_bad_pixels > 0 and not np.any(self.mask != 0):
+            _warn(
+                "Every pixel inside the mask is a bad pixel or a neighbour "
+                "of one; there is nothing to analyse.",
+                tag="bad_pixels",
+                stacklevel=3
+            )
+
         # Compute the image gradient field, as well as the
         # corresponding magnitudes and orientations.
         self._setGradients()
 
         # Vectors that pass the magnitude threshold(s); used by both
         # symmetry methods and by the final count.
-        self.noise_sigma = None if noise_sigma is None else float(noise_sigma)
+        self.noise_sigma = noise_map if noise_map is not None else noise_sigma
         self.above_threshold = self._above_threshold(
-            magnitude_threshold, self.noise_sigma, noise_threshold
+            magnitude_threshold, noise_sigma, noise_threshold, noise_map
         )
         self.settings = {
             "magnitude_threshold": magnitude_threshold,
-            "noise_sigma": self.noise_sigma,
-            "noise_threshold": (
-                noise_threshold if self.noise_sigma is not None else None
+            "noise_sigma": (
+                f"per-pixel map {noise_map.shape}"
+                if noise_map is not None else noise_sigma
             ),
+            "noise_threshold": (
+                noise_threshold if noise_sigma is not None else None
+            ),
+            "n_bad_pixels": self.n_bad_pixels,
             "magnitude_tolerance": magnitude_tolerance,
             "angle_tolerance": angle_tolerance,
-            "radial_distance_tolerance": radial_distance_tolerance,
+            # "radial_distance_tolerance": radial_distance_tolerance,
             "symmetric_position_tolerance": symmetric_position_tolerance,
-            "symmetry_method": symmetry_method,
+            # "symmetry_method": symmetry_method,
             "center": (self.cx, self.cy),
         }
 
         # Update the image dimensions
-        self.cols = len(self.matrix[0])
-        self.rows = len(self.matrix)
+        # self.cols = len(self.matrix[0])
+        # self.rows = len(self.matrix)
 
         # Compute the radial distance map:
         #
@@ -406,33 +521,32 @@ class GPA:
         #
         # Each pixel is assigned its integer radial distance
         # from the analysis center.
-        yy, xx = np.indices((self.rows, self.cols))
-        radial_distance_map = np.floor(
-            np.sqrt((xx - self.cx)**2 + (yy - self.cy)**2)
-        ).astype(np.int32)
+        # yy, xx = np.indices((self.rows, self.cols))
+        # radial_distance_map = np.floor(
+        #     np.sqrt((xx - self.cx)**2 + (yy - self.cy)**2)
+        # ).astype(np.int32)
 
         # Retrieve the unique radial distances present in the image
-        unique_radii = np.unique(radial_distance_map).astype(np.int32)
+        # unique_radii = np.unique(radial_distance_map).astype(np.int32)
 
         # Remove radially symmetric gradient vectors,
         # producing the asymmetric gradient field.
-        if symmetry_method == "best":
-            self._update_asymmetric_mat_best(
-                magnitude_threshold,
-                magnitude_tolerance,
-                angle_tolerance,
-                symmetric_position_tolerance
-            )
-        else:
-            self._update_asymmetric_mat(
-                unique_radii,
-                radial_distance_map,
-                magnitude_threshold,
-                magnitude_tolerance,
-                angle_tolerance,
-                radial_distance_tolerance,
-                symmetric_position_tolerance
-            )
+        # if symmetry_method == "best":
+        self._update_asymmetric_mat(
+            magnitude_tolerance,
+            angle_tolerance,
+            symmetric_position_tolerance
+        )
+        # else:
+        #     self._update_asymmetric_mat_radial(
+        #         unique_radii,
+        #         radial_distance_map,
+        #         magnitude_threshold,
+        #         magnitude_tolerance,
+        #         angle_tolerance,
+        #         radial_distance_tolerance,
+        #         symmetric_position_tolerance
+        #     )
 
         # Compute the requested GPA moments
         results = {}
@@ -440,7 +554,12 @@ class GPA:
         for moment in moments:
             results[moment] = available_moments[moment]()
 
-        self.radial_distance_map = radial_distance_map
+        # G4 is returned both as a real number (modulus, "G4") and as the
+        # complex entropy before the modulus ("G4_complex").
+        if "G4" in results:
+            results["G4_complex"] = self.G4_complex
+
+        # self.radial_distance_map = radial_distance_map
 
         return results
 
@@ -487,7 +606,14 @@ class GPA:
         #
         # gx = ∂I/∂x
         # gy = ∂I/∂y
-        self.gy, self.gx = self.gradient(self.matrix)
+        #
+        # Non-finite pixels are set to 0 only for the finite differences,
+        # so that NaN does not spread; the pixels they affect are already
+        # excluded by the mask (see evaluate).
+        matrix = self.matrix
+        if not np.all(np.isfinite(matrix)):
+            matrix = np.where(np.isfinite(matrix), matrix, 0.0).astype(np.float32)
+        self.gy, self.gx = self.gradient(matrix)
 
         # Store the original gradient components.
         # These arrays remain unchanged throughout the analysis.
@@ -579,381 +705,380 @@ class GPA:
 
 
 
+    # def _update_asymmetric_mat_radial(
+    #     self,
+    #     unique_radii,
+    #     radial_distance_map,
+    #     magnitude_threshold,
+    #     magnitude_tolerance,
+    #     angle_tolerance,
+    #     radial_distance_tolerance,
+    #     symmetric_position_tolerance
+    # ):
+    #     """
+    #     Remove radially symmetric contributions from the gradient field.
+
+    #     Starting from the gradient field
+
+    #     ∇I(x, y) = (Gx, Gy),
+
+    #     the gradient magnitude and orientation are defined as
+
+    #     |∇I| = sqrt(Gx² + Gy²)
+
+    #     θ = atan2(Gy, Gx).
+
+    #     The algorithm groups pixels according to their radial distance from
+    #     the analysis center and compares gradient vectors within each group.
+
+    #     Gradient vectors whose magnitude is below the specified relative
+    #     threshold are first removed. The remaining vectors are then tested
+    #     for radial symmetry.
+
+    #     Parameters
+    #     ----------
+    #     unique_radii : array-like
+    #         Unique radial distances used to group pixels.
+
+    #     radial_distance_map : array-like
+    #         Map containing the radial distance of each pixel from the
+    #         analysis center.
+
+    #     magnitude_threshold : float
+    #         Minimum gradient magnitude threshold, expressed as a fraction
+    #         of the maximum gradient magnitude.
+
+    #     magnitude_tolerance : float
+    #         Tolerance for the difference between the magnitudes of two
+    #         gradient vectors, expressed as a fraction of the maximum
+    #         gradient magnitude.
+
+    #     angle_tolerance : float
+    #         Angular tolerance, in degrees, for considering two vectors
+    #         approximately opposite.
+
+    #     radial_distance_tolerance : float
+    #         Tolerance, in pixels, for grouping pixels with similar radial
+    #         distances.
+
+    #     symmetric_position_tolerance : float
+    #         Tolerance, in pixels, for considering two pixels approximately
+    #         symmetric with respect to the analysis center.
+    #     """
+
+    #     # Convert the arrays to the same data types used by the
+    #     # original Cython implementation.
+
+    #     mask = np.asarray(self.mask, dtype=np.float32)
+
+    #     angle_tolerance = max(
+    #         angle_tolerance,
+    #         1,
+    #     )
+
+    #     unique_radii = np.asarray(
+    #         unique_radii,
+    #         dtype=np.int32
+    #     )
+
+    #     radial_distance_map = np.asarray(
+    #         radial_distance_map,
+    #         dtype=np.int32
+    #     )
+
+    #     # Convert the tolerance values to float32.
+
+    #     angle_tolerance = np.float32(
+    #         np.deg2rad(angle_tolerance)
+    #     )
+
+    #     radial_distance_tolerance = np.float32(
+    #         radial_distance_tolerance
+    #     )
+
+    #     symmetric_position_tolerance = np.float32(
+    #         symmetric_position_tolerance
+    #     )
+
+    #     # Points removed specifically because of radial symmetry.
+
+    #     removedP = []
+
+    #     # Local references.
+
+    #     gx = self.gradient_asymmetric_dx
+    #     gy = self.gradient_asymmetric_dy
+    #     mods = self.mods
+    #     phases = self.phases
+    #     max_grad = self.maxGrad
+    #     above = self.above_threshold
+
+    #     # Flat image (no gradient anywhere): nothing to analyse.
+    #     # Avoids 0/0 = NaN in the magnitude normalization below.
+    #     if not np.isfinite(max_grad) or max_grad <= 0:
+    #         self.removedP = np.empty((0, 2), dtype=np.int32)
+    #         self.nremovedP = np.empty((0, 2), dtype=np.int32)
+    #         self.totalVet = 0
+    #         self.totalAssimetric = 0
+    #         return
+
+    #     # Pre-compute the coordinates of every pixel.
+
+    #     yy, xx = np.indices(
+    #         radial_distance_map.shape,
+    #         dtype=np.int32
+    #     )
+
+    #     flat_x = xx.ravel()
+    #     flat_y = yy.ravel()
+    #     flat_radii = radial_distance_map.ravel()
+
+    #     # Sort radial distances ONCE.
+
+    #     order = np.argsort(flat_radii)
+    #     sorted_radii = flat_radii[order]
+
+    #     # Process each radial distance.
+
+    #     for radius in unique_radii:
+
+    #         left = np.searchsorted(
+    #             sorted_radii,
+    #             radius - radial_distance_tolerance,
+    #             side="left"
+    #         )
+
+    #         right = np.searchsorted(
+    #             sorted_radii,
+    #             radius + radial_distance_tolerance,
+    #             side="right"
+    #         )
+
+    #         indices = order[left:right]
+
+    #         x = flat_x[indices]
+    #         y = flat_y[indices]
+
+    #         lx = len(x)
+
+    #         if lx < 2:
+    #             continue
+
+    #         # Create coordinate lookup only for this radial group.
+
+    #         coordinate_to_index = {
+    #             (int(x[k]), int(y[k])): k
+    #             for k in range(lx)
+    #         }
+
+    #         for i in range(lx):
+
+    #             px = x[i]
+    #             py = y[i]
+
+    #             if mask[py, px] == 0:
+    #                 continue
+
+    #             if (
+    #                 gx[py, px] == 0.0
+    #                 and
+    #                 gy[py, px] == 0.0
+    #             ):
+    #                 continue
+
+    #             # Remove vectors below the magnitude threshold.
+
+    #             if not above[py, px]:
+
+    #                 gx[py, px] = np.float32(0.0)
+    #                 gy[py, px] = np.float32(0.0)
+
+    #                 continue
+
+    #             target_x = 2.0 * self.cx - px
+    #             target_y = 2.0 * self.cy - py
+
+    #             candidate_indices = []
+
+    #             x_min = int(
+    #                 np.ceil(
+    #                     target_x - symmetric_position_tolerance
+    #                 )
+    #             )
+
+    #             x_max = int(
+    #                 np.floor(
+    #                     target_x + symmetric_position_tolerance
+    #                 )
+    #             )
+
+    #             y_min = int(
+    #                 np.ceil(
+    #                     target_y - symmetric_position_tolerance
+    #                 )
+    #             )
+
+    #             y_max = int(
+    #                 np.floor(
+    #                     target_y + symmetric_position_tolerance
+    #                 )
+    #             )
+
+    #             for candidate_y in range(
+    #                 y_min,
+    #                 y_max + 1
+    #             ):
+
+    #                 for candidate_x in range(
+    #                     x_min,
+    #                     x_max + 1
+    #                 ):
+
+    #                     k = coordinate_to_index.get(
+    #                         (candidate_x, candidate_y)
+    #                     )
+
+    #                     if k is not None and k > i:
+    #                         candidate_indices.append(k)
+
+    #             # Preserve original candidate order.
+
+    #             candidate_indices.sort()
+
+    #             for j in candidate_indices:
+
+    #                 px2 = x[j]
+    #                 py2 = y[j]
+
+    #                 if mask[py2, px2] == 0:
+    #                     continue
+
+    #                 if (
+    #                     gx[py2, px2] == 0.0
+    #                     and
+    #                     gy[py2, px2] == 0.0
+    #                 ):
+    #                     continue
+
+    #                 # Only compare vectors that are also above
+    #                 # the magnitude threshold.
+
+    #                 if not above[py2, px2]:
+    #                     continue
+
+    #                 if (
+    #                     abs(
+    #                         mods[py, px]
+    #                         - mods[py2, px2]
+    #                     )
+    #                     <= magnitude_tolerance * max_grad
+    #                 ):
+
+    #                     angle_opposite = (
+    #                         abs(
+    #                             self._angleDifference(
+    #                                 phases[py, px],
+    #                                 phases[py2, px2]
+    #                             )
+    #                             - np.pi
+    #                         )
+    #                         <= angle_tolerance
+    #                     )
+
+    #                     if angle_opposite:
+
+    #                         # Store the vectors removed specifically
+    #                         # because of radial symmetry.
+
+    #                         removedP.append(
+    #                             [py, px]
+    #                         )
+
+    #                         removedP.append(
+    #                             [py2, px2]
+    #                         )
+
+    #                         gx[py, px] = np.float32(0.0)
+    #                         gy[py, px] = np.float32(0.0)
+
+    #                         gx[py2, px2] = np.float32(0.0)
+    #                         gy[py2, px2] = np.float32(0.0)
+
+    #                         break
+
+    #     # Store the points removed by radial symmetry.
+
+    #     if len(removedP) > 0:
+
+    #         self.removedP = np.array(
+    #             removedP,
+    #             dtype=np.int32
+    #         )
+
+    #     else:
+
+    #         self.removedP = np.empty(
+    #             (0, 2),
+    #             dtype=np.int32
+    #         )
+
+    #     # Reset the vector counters.
+
+    #     self.totalVet = 0
+    #     self.totalAssimetric = 0
+
+    #     nremovedP = []
+
+    #     # Count vectors according to their final classification.
+
+    #     for j in range(self.rows):
+
+    #         for i in range(self.cols):
+
+    #             if mask[j, i] == 0:
+    #                 continue
+
+    #             # Ignore vectors below the magnitude threshold.
+
+    #             if not above[j, i]:
+    #                 continue
+
+    #             self.totalVet += 1
+
+    #             # Vector remains after radial-symmetry removal.
+
+    #             if (
+    #                 gy[j, i] != 0.0
+    #                 or
+    #                 gx[j, i] != 0.0
+    #             ):
+
+    #                 nremovedP.append(
+    #                     [j, i]
+    #                 )
+
+    #                 self.totalAssimetric += 1
+
+    #     # Store the remaining asymmetric points.
+
+    #     if len(nremovedP) > 0:
+
+    #         self.nremovedP = np.array(
+    #             nremovedP,
+    #             dtype=np.int32
+    #         )
+
+    #     else:
+
+    #         self.nremovedP = np.empty(
+    #             (0, 2),
+    #             dtype=np.int32
+    #         )
+
+
+
     def _update_asymmetric_mat(
         self,
-        unique_radii,
-        radial_distance_map,
-        magnitude_threshold,
-        magnitude_tolerance,
-        angle_tolerance,
-        radial_distance_tolerance,
-        symmetric_position_tolerance
-    ):
-        """
-        Remove radially symmetric contributions from the gradient field.
-
-        Starting from the gradient field
-
-        ∇I(x, y) = (Gx, Gy),
-
-        the gradient magnitude and orientation are defined as
-
-        |∇I| = sqrt(Gx² + Gy²)
-
-        θ = atan2(Gy, Gx).
-
-        The algorithm groups pixels according to their radial distance from
-        the analysis center and compares gradient vectors within each group.
-
-        Gradient vectors whose magnitude is below the specified relative
-        threshold are first removed. The remaining vectors are then tested
-        for radial symmetry.
-
-        Parameters
-        ----------
-        unique_radii : array-like
-            Unique radial distances used to group pixels.
-
-        radial_distance_map : array-like
-            Map containing the radial distance of each pixel from the
-            analysis center.
-
-        magnitude_threshold : float
-            Minimum gradient magnitude threshold, expressed as a fraction
-            of the maximum gradient magnitude.
-
-        magnitude_tolerance : float
-            Tolerance for the difference between the magnitudes of two
-            gradient vectors, expressed as a fraction of the maximum
-            gradient magnitude.
-
-        angle_tolerance : float
-            Angular tolerance, in degrees, for considering two vectors
-            approximately opposite.
-
-        radial_distance_tolerance : float
-            Tolerance, in pixels, for grouping pixels with similar radial
-            distances.
-
-        symmetric_position_tolerance : float
-            Tolerance, in pixels, for considering two pixels approximately
-            symmetric with respect to the analysis center.
-        """
-
-        # Convert the arrays to the same data types used by the
-        # original Cython implementation.
-
-        mask = np.asarray(self.mask, dtype=np.float32)
-
-        angle_tolerance = max(
-            angle_tolerance,
-            1,
-        )
-
-        unique_radii = np.asarray(
-            unique_radii,
-            dtype=np.int32
-        )
-
-        radial_distance_map = np.asarray(
-            radial_distance_map,
-            dtype=np.int32
-        )
-
-        # Convert the tolerance values to float32.
-
-        angle_tolerance = np.float32(
-            np.deg2rad(angle_tolerance)
-        )
-
-        radial_distance_tolerance = np.float32(
-            radial_distance_tolerance
-        )
-
-        symmetric_position_tolerance = np.float32(
-            symmetric_position_tolerance
-        )
-
-        # Points removed specifically because of radial symmetry.
-
-        removedP = []
-
-        # Local references.
-
-        gx = self.gradient_asymmetric_dx
-        gy = self.gradient_asymmetric_dy
-        mods = self.mods
-        phases = self.phases
-        max_grad = self.maxGrad
-        above = self.above_threshold
-
-        # Flat image (no gradient anywhere): nothing to analyse.
-        # Avoids 0/0 = NaN in the magnitude normalization below.
-        if not np.isfinite(max_grad) or max_grad <= 0:
-            self.removedP = np.empty((0, 2), dtype=np.int32)
-            self.nremovedP = np.empty((0, 2), dtype=np.int32)
-            self.totalVet = 0
-            self.totalAssimetric = 0
-            return
-
-        # Pre-compute the coordinates of every pixel.
-
-        yy, xx = np.indices(
-            radial_distance_map.shape,
-            dtype=np.int32
-        )
-
-        flat_x = xx.ravel()
-        flat_y = yy.ravel()
-        flat_radii = radial_distance_map.ravel()
-
-        # Sort radial distances ONCE.
-
-        order = np.argsort(flat_radii)
-        sorted_radii = flat_radii[order]
-
-        # Process each radial distance.
-
-        for radius in unique_radii:
-
-            left = np.searchsorted(
-                sorted_radii,
-                radius - radial_distance_tolerance,
-                side="left"
-            )
-
-            right = np.searchsorted(
-                sorted_radii,
-                radius + radial_distance_tolerance,
-                side="right"
-            )
-
-            indices = order[left:right]
-
-            x = flat_x[indices]
-            y = flat_y[indices]
-
-            lx = len(x)
-
-            if lx < 2:
-                continue
-
-            # Create coordinate lookup only for this radial group.
-
-            coordinate_to_index = {
-                (int(x[k]), int(y[k])): k
-                for k in range(lx)
-            }
-
-            for i in range(lx):
-
-                px = x[i]
-                py = y[i]
-
-                if mask[py, px] == 0:
-                    continue
-
-                if (
-                    gx[py, px] == 0.0
-                    and
-                    gy[py, px] == 0.0
-                ):
-                    continue
-
-                # Remove vectors below the magnitude threshold.
-
-                if not above[py, px]:
-
-                    gx[py, px] = np.float32(0.0)
-                    gy[py, px] = np.float32(0.0)
-
-                    continue
-
-                target_x = 2.0 * self.cx - px
-                target_y = 2.0 * self.cy - py
-
-                candidate_indices = []
-
-                x_min = int(
-                    np.ceil(
-                        target_x - symmetric_position_tolerance
-                    )
-                )
-
-                x_max = int(
-                    np.floor(
-                        target_x + symmetric_position_tolerance
-                    )
-                )
-
-                y_min = int(
-                    np.ceil(
-                        target_y - symmetric_position_tolerance
-                    )
-                )
-
-                y_max = int(
-                    np.floor(
-                        target_y + symmetric_position_tolerance
-                    )
-                )
-
-                for candidate_y in range(
-                    y_min,
-                    y_max + 1
-                ):
-
-                    for candidate_x in range(
-                        x_min,
-                        x_max + 1
-                    ):
-
-                        k = coordinate_to_index.get(
-                            (candidate_x, candidate_y)
-                        )
-
-                        if k is not None and k > i:
-                            candidate_indices.append(k)
-
-                # Preserve original candidate order.
-
-                candidate_indices.sort()
-
-                for j in candidate_indices:
-
-                    px2 = x[j]
-                    py2 = y[j]
-
-                    if mask[py2, px2] == 0:
-                        continue
-
-                    if (
-                        gx[py2, px2] == 0.0
-                        and
-                        gy[py2, px2] == 0.0
-                    ):
-                        continue
-
-                    # Only compare vectors that are also above
-                    # the magnitude threshold.
-
-                    if not above[py2, px2]:
-                        continue
-
-                    if (
-                        abs(
-                            mods[py, px]
-                            - mods[py2, px2]
-                        )
-                        <= magnitude_tolerance * max_grad
-                    ):
-
-                        angle_opposite = (
-                            abs(
-                                self._angleDifference(
-                                    phases[py, px],
-                                    phases[py2, px2]
-                                )
-                                - np.pi
-                            )
-                            <= angle_tolerance
-                        )
-
-                        if angle_opposite:
-
-                            # Store the vectors removed specifically
-                            # because of radial symmetry.
-
-                            removedP.append(
-                                [py, px]
-                            )
-
-                            removedP.append(
-                                [py2, px2]
-                            )
-
-                            gx[py, px] = np.float32(0.0)
-                            gy[py, px] = np.float32(0.0)
-
-                            gx[py2, px2] = np.float32(0.0)
-                            gy[py2, px2] = np.float32(0.0)
-
-                            break
-
-        # Store the points removed by radial symmetry.
-
-        if len(removedP) > 0:
-
-            self.removedP = np.array(
-                removedP,
-                dtype=np.int32
-            )
-
-        else:
-
-            self.removedP = np.empty(
-                (0, 2),
-                dtype=np.int32
-            )
-
-        # Reset the vector counters.
-
-        self.totalVet = 0
-        self.totalAssimetric = 0
-
-        nremovedP = []
-
-        # Count vectors according to their final classification.
-
-        for j in range(self.rows):
-
-            for i in range(self.cols):
-
-                if mask[j, i] == 0:
-                    continue
-
-                # Ignore vectors below the magnitude threshold.
-
-                if not above[j, i]:
-                    continue
-
-                self.totalVet += 1
-
-                # Vector remains after radial-symmetry removal.
-
-                if (
-                    gy[j, i] != 0.0
-                    or
-                    gx[j, i] != 0.0
-                ):
-
-                    nremovedP.append(
-                        [j, i]
-                    )
-
-                    self.totalAssimetric += 1
-
-        # Store the remaining asymmetric points.
-
-        if len(nremovedP) > 0:
-
-            self.nremovedP = np.array(
-                nremovedP,
-                dtype=np.int32
-            )
-
-        else:
-
-            self.nremovedP = np.empty(
-                (0, 2),
-                dtype=np.int32
-            )
-
-
-
-    def _update_asymmetric_mat_best(
-        self,
-        magnitude_threshold,
         magnitude_tolerance,
         angle_tolerance,
         symmetric_position_tolerance
@@ -1046,23 +1171,145 @@ class GPA:
         self.totalAssimetric = int(len(self.nremovedP))
 
     def _above_threshold(self, magnitude_threshold, noise_sigma,
-                         noise_threshold):
+                         noise_threshold, noise_map=None):
         """
         Boolean map of the vectors that pass the magnitude threshold
         (fraction of the maximum) and, if ``noise_sigma`` is given, the
-        noise threshold.
+        noise threshold: a single value, or a per-pixel map (``noise_map``).
         """
         mods = self.mods
         max_grad = self.maxGrad
+        self.gradient_noise = None
         if not np.isfinite(max_grad) or max_grad <= 0:
             return np.zeros(mods.shape, dtype=bool)
         # Same float32 operation as the original element-wise test,
         # so the default is bit-for-bit identical.
         above = (mods / max_grad) > magnitude_threshold
-        if noise_sigma is not None:
+        if noise_map is not None:
+            # Each vector is judged by the noise at its own position: a
+            # structure can be significant on one side of the galaxy and
+            # not at the opposite position.
+            self.gradient_noise = self._gradient_noise(noise_map)
+            with np.errstate(invalid="ignore"):
+                above &= mods > noise_threshold * self.gradient_noise
+        elif noise_sigma is not None:
             sigma_grad = np.float32(noise_sigma / np.sqrt(2.0))
             above &= mods > np.float32(noise_threshold) * sigma_grad
+            self.gradient_noise = np.full(mods.shape, sigma_grad)
         return above
+
+    def _mirror_index(self):
+        """
+        Nearest pixel to the mirrored position 2c - p of every pixel p, and
+        whether it lies inside the image.
+        """
+        yy, xx = np.indices((self.rows, self.cols))
+        mx = np.rint(2.0 * self.cx - xx).astype(np.int64)
+        my = np.rint(2.0 * self.cy - yy).astype(np.int64)
+        inside = (mx >= 0) & (mx < self.cols) & (my >= 0) & (my < self.rows)
+        return my, mx, inside
+
+    def _with_mirror(self, region):
+        """
+        ``region`` plus its mirror image about the analysis center: a pixel
+        is included if it, or the pixel nearest to 2c - p, is in ``region``.
+        """
+        region = np.asarray(region, dtype=bool)
+        my, mx, inside = self._mirror_index()
+        mirrored = np.zeros_like(region)
+        mirrored[inside] = region[my[inside], mx[inside]]
+        return region | mirrored
+
+    @staticmethod
+    def _gradient_noise(sigma):
+        """
+        Standard deviation of one gradient component, propagated from a
+        per-pixel noise map through the stencil of ``GPA.gradient``
+        (``np.gradient``, edge_order=1):
+
+            interior:  var(gx) = (sigma(x+1)^2 + sigma(x-1)^2) / 4
+            borders:   var(gx) =  sigma(x+1)^2 + sigma(x)^2   (one-sided)
+
+        and the same along y. Returns sqrt((var(gx) + var(gy)) / 2), the
+        rms of the two components, which equals sigma / sqrt(2) inside an
+        image of constant noise. NaN where the stencil uses a bad value.
+        """
+        var = np.asarray(sigma, dtype=np.float64) ** 2
+        var = np.where(np.isfinite(var) & (var > 0), var, np.nan)
+
+        def component(v, axis):
+            v = np.moveaxis(v, axis, -1)
+            out = np.empty_like(v)
+            out[..., 1:-1] = (v[..., 2:] + v[..., :-2]) / 4.0
+            out[..., 0] = v[..., 1] + v[..., 0]
+            out[..., -1] = v[..., -1] + v[..., -2]
+            return np.moveaxis(out, -1, axis)
+
+        var_gx = component(var, axis=1)
+        var_gy = component(var, axis=0)
+        return np.sqrt((var_gx + var_gy) / 2.0)
+
+    def _find_bad_pixels(self, noise_map=None):
+        """
+        Boolean map of bad pixels: non-finite values of the matrix and, when
+        a ``noise_sigma`` map is given, pixels where it is non-finite or not
+        positive.
+        """
+        bad = ~np.isfinite(np.asarray(self.matrix, dtype=np.float64))
+        if noise_map is not None:
+            bad |= ~(np.isfinite(noise_map) & (noise_map > 0))
+        return bad
+
+    @staticmethod
+    def estimate_noise_sigma(image, region=None, order=2):
+        """
+        Robust estimate of the white-noise standard deviation of an image,
+        from the median absolute deviation (MAD) of finite differences
+        along rows and columns:
+
+            order=1: d = I[i+1] - I[i]                sigma = 1.4826 MAD(d) / sqrt(2)
+            order=2: d = I[i-1] - 2 I[i] + I[i+1]     sigma = 1.4826 MAD(d) / sqrt(6)
+
+        ``order=2`` also cancels locally linear variations of the field
+        (e.g. the profile of a galaxy), so it can be used on the whole
+        image; ``order=1`` needs a region without structure.
+
+        Parameters
+        ----------
+        image : numpy.ndarray
+            Two-dimensional image.
+        region : numpy.ndarray of bool or None
+            Pixels to use; every pixel of a difference must be inside.
+        order : {1, 2}
+            Order of the finite differences.
+
+        Returns
+        -------
+        float
+            The estimated standard deviation (NaN if there is no data).
+        """
+        m = np.asarray(image, dtype=np.float64)
+        ok = np.isfinite(m)
+        if region is not None:
+            ok &= np.asarray(region, dtype=bool)
+        if order == 1:
+            d = np.concatenate([
+                (m[:, 1:] - m[:, :-1])[ok[:, 1:] & ok[:, :-1]],
+                (m[1:, :] - m[:-1, :])[ok[1:, :] & ok[:-1, :]],
+            ])
+            scale = np.sqrt(2.0)
+        elif order == 2:
+            d = np.concatenate([
+                (m[:, 2:] - 2 * m[:, 1:-1] + m[:, :-2])[ok[:, 2:] & ok[:, 1:-1] & ok[:, :-2]],
+                (m[2:, :] - 2 * m[1:-1, :] + m[:-2, :])[ok[2:, :] & ok[1:-1, :] & ok[:-2, :]],
+            ])
+            scale = np.sqrt(6.0)
+        else:
+            raise ValueError("order must be 1 or 2")
+        if d.size == 0:
+            return float("nan")
+        mad = np.median(np.abs(d - np.median(d)))
+        return float(1.4826 * mad / scale)
 
     def _angleDifference(self, a1, a2):
         diff = abs(a1-a2)
@@ -1224,10 +1471,11 @@ class GPA:
         # No valid gradient vectors (empty mask, flat image, or every
         # vector inside the mask below magnitude_threshold): G2 is undefined.
         if self.totalVet == 0:
-            warnings.warn(
+            _warn(
                 "No valid gradient vectors above the magnitude threshold(s) "
                 "inside the mask; G2 is undefined and NaN is returned.",
-                UserWarning
+                tag="G2",
+                stacklevel=4
             )
             self.phaseDiversity = 0.0
             return float("nan")
@@ -1339,10 +1587,11 @@ class GPA:
 
         # No valid gradient vectors: G3 is undefined (same rule as G2).
         if self.totalVet == 0:
-            warnings.warn(
+            _warn(
                 "No valid gradient vectors above the magnitude threshold(s) "
                 "inside the mask; G3 is undefined and NaN is returned.",
-                UserWarning
+                tag="G3",
+                stacklevel=4
             )
             return float("nan")
 
@@ -1469,10 +1718,11 @@ class GPA:
 
         # No valid gradient vectors: G4 is undefined (same rule as G2/G3).
         if self.totalVet == 0:
-            warnings.warn(
+            _warn(
                 "No valid gradient vectors above the magnitude threshold(s) "
                 "inside the mask; G4 is undefined and NaN is returned.",
-                UserWarning
+                tag="G4",
+                stacklevel=4
             )
             self.G4_complex = complex("nan")
             return float("nan")
@@ -1496,10 +1746,11 @@ class GPA:
         # Vectors that cancel out: z ≈ 0 makes p_i = z_i / z diverge.
         sum_modulus = np.abs(z_i).sum()
         if sum_modulus <= 0 or np.abs(z) <= 1e-12 * sum_modulus:
-            warnings.warn(
+            _warn(
                 "The asymmetric gradient vectors cancel out (|Σ z_i| ≈ 0); "
                 "G4 is undefined and NaN is returned.",
-                UserWarning
+                tag="G4",
+                stacklevel=4
             )
             self.G4_complex = complex("nan")
             return float("nan")
@@ -1542,26 +1793,19 @@ class GPA:
             The vectorial diversity (alignment) measure.
         """
 
-        sum_x = 0.0
-        sum_y = 0.0
-        sum_magnitude = 0.0
-
         if self.totalAssimetric < 1:
             return 0.0
 
-        for i in range(self.totalAssimetric):
+        # Same sums as the original loop, vectorized (float64 accumulation).
+        rows = self.nremovedP[:, 0]
+        cols = self.nremovedP[:, 1]
 
-            row = self.nremovedP[i, 0]
-            col = self.nremovedP[i, 1]
+        gx = self.gradient_asymmetric_dx[rows, cols].astype(np.float64)
+        gy = self.gradient_asymmetric_dy[rows, cols].astype(np.float64)
 
-            gx = self.gradient_asymmetric_dx[row, col]
-            gy = self.gradient_asymmetric_dy[row, col]
-
-            magnitude = np.sqrt(gx**2 + gy**2)
-
-            sum_x += gx
-            sum_y += gy
-            sum_magnitude += magnitude
+        sum_x = gx.sum()
+        sum_y = gy.sum()
+        sum_magnitude = np.sqrt(gx**2 + gy**2).sum()
 
         if sum_magnitude <= 0.0:
             return 0.0
@@ -1571,7 +1815,10 @@ class GPA:
             / sum_magnitude
         )
 
-        return vectorial_diversity
+        return float(vectorial_diversity)
+
+
+
 
     # ------------------------------------------------------------------
     # Plotting
@@ -1666,13 +1913,13 @@ class GPA:
             alpha=0.85,
             zorder=0,
         )
-        if show_scale:
-            # Colour bar with exactly the height of the image
-            cax = ax.inset_axes([1.03, 0.0, 0.04, 1.0])
-            cbar = ax.figure.colorbar(im, cax=cax)
-            cbar.set_label("Intensity, I(x, y)")
-            cbar.outline.set_linewidth(0.5)
-            cbar.ax.tick_params(width=0.5, length=2)
+        # if show_scale:
+        #     # Colour bar with exactly the height of the image
+        #     cax = ax.inset_axes([1.03, 0.0, 0.04, 1.0])
+        #     cbar = ax.figure.colorbar(im, cax=cax)
+        #     cbar.set_label("Intensity, I(x, y)")
+        #     cbar.outline.set_linewidth(0.5)
+        #     cbar.ax.tick_params(width=0.5, length=2)
 
     def _vector_components(self, gx, gy, fixed_length):
         """
@@ -1762,12 +2009,23 @@ class GPA:
             ax.set_xlabel("")
             ax.set_ylabel("")
 
+    @staticmethod
+    def _set_title(ax, default, title):
+        """
+        Title above the plot: ``default`` when ``title`` is None, the given
+        text when it is a string, and no title when it is False or "".
+        """
+        text = default if title is None else title
+        if text:
+            ax.set_title(text, loc="center", pad=4)
+
     def plot_delaunay_triangulation(
         self,
         show_image=True,
         show_scale=True,
         show_center=True,
-        line_color="red"
+        line_color="red",
+        title=None
     ):
         """
         Plot the asymmetric gradient field and its Delaunay triangulation.
@@ -1783,14 +2041,19 @@ class GPA:
 
         show_scale : bool, default=True
             If True, display the x and y axes, including tick marks
-            and labels, and the colour bar of the background. If False,
-            hide them while preserving the plot area.
+            and labels. If False, hide them while preserving the plot
+            area.
 
         show_center : bool, default=True
             If True, display the analysis center.
 
         line_color : str, default="red"
             Color of the Delaunay triangulation lines.
+
+        title : str, None or False, default=None
+            Title above the plot. ``None`` shows a default description
+            with the number of vectors; a string replaces it; ``False``
+            or ``""`` shows no title.
         """
 
         gx = self.gradient_asymmetric_dx
@@ -1860,6 +2123,12 @@ class GPA:
             if show_center:
                 self._draw_center(ax)
 
+            self._set_title(
+                ax,
+                f"Delaunay triangulation ($V_A$ = {len(self.vvx)}, "
+                f"{int(self.n_edges)} edges)",
+                title,
+            )
             self._style_axes(ax, region, show_scale)
             plt.show()
 
@@ -1869,7 +2138,8 @@ class GPA:
         show_image=True,
         show_scale=True,
         show_center=True,
-        color="red"
+        color="red",
+        title=None
     ):
         """
         Plot the image gradient field as a vector field.
@@ -1891,14 +2161,19 @@ class GPA:
 
         show_scale : bool, default=True
             If True, display the x and y axes, including tick marks
-            and labels, and the colour bar of the background. If False,
-            hide them while preserving the plot area.
+            and labels. If False, hide them while preserving the plot
+            area.
 
         show_center : bool, default=True
             If True, display the analysis center.
 
         color : str, default="red"
             Color of the gradient vectors.
+
+        title : str, None or False, default=None
+            Title above the plot. ``None`` shows a default description
+            with the number of vectors; a string replaces it; ``False``
+            or ``""`` shows no title.
         """
 
         # Pixels where vectors will be displayed
@@ -1930,6 +2205,11 @@ class GPA:
             if show_center:
                 self._draw_center(ax)
 
+            self._set_title(
+                ax,
+                f"Gradient field ({int(valid.sum())} vectors)",
+                title,
+            )
             self._style_axes(ax, region, show_scale)
             plt.show()
 
@@ -1939,7 +2219,8 @@ class GPA:
         show_image=True,
         show_scale=True,
         show_center=True,
-        color="red"
+        color="red",
+        title=None
     ):
         """
         Plot the asymmetric gradient field obtained after removing
@@ -1958,8 +2239,8 @@ class GPA:
 
         show_scale : bool, default=True
             If True, display the x and y axes, including tick marks
-            and labels, and the colour bar of the background. If False,
-            hide them while preserving the plot area.
+            and labels. If False, hide them while preserving the plot
+            area.
 
         show_center : bool, default=True
             If True, display the analysis center used to identify
@@ -1967,6 +2248,11 @@ class GPA:
 
         color : str, default="red"
             Color of the asymmetric gradient vectors.
+
+        title : str, None or False, default=None
+            Title above the plot. ``None`` shows a default description
+            with the number of vectors; a string replaces it; ``False``
+            or ``""`` shows no title.
         """
 
         gx = self.gradient_asymmetric_dx
@@ -2003,5 +2289,11 @@ class GPA:
             if show_center:
                 self._draw_center(ax)
 
+            self._set_title(
+                ax,
+                f"Asymmetric gradient field ($V_A$ = {int(valid.sum())} "
+                f"of $V$ = {self.totalVet})",
+                title,
+            )
             self._style_axes(ax, region, show_scale)
             plt.show()
