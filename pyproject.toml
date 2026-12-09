@@ -4,17 +4,48 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gradient-pattern-analysis"
-version = "0.1.0"
-description = "Gradient Pattern Analysis package"
+dynamic = ["version"]
+description = "Gradient Pattern Analysis (GPA): gradient moments G1-G4 of 2D matrices and images"
+readme = "readme.md"
 authors = [
     {name = "Carlos Eduardo Falandes"}
 ]
 requires-python = ">=3.9"
 dependencies = [
-    "numpy",
-    "scipy",
-    "matplotlib"
+    "numpy>=1.22",
+    "scipy>=1.8",
+    "matplotlib>=3.5",
 ]
+keywords = [
+    "gradient pattern analysis",
+    "GPA",
+    "morphology",
+    "galaxies",
+    "pattern formation",
+    "image analysis",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Topic :: Scientific/Engineering :: Image Processing",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/Desduh/gpa"
+Source = "https://github.com/Desduh/gpa"
+Issues = "https://github.com/Desduh/gpa/issues"
+
+[tool.setuptools.dynamic]
+version = {attr = "gpa.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

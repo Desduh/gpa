@@ -12,12 +12,20 @@ Install the library directly from GitHub:
 pip install git+https://github.com/Desduh/gpa.git
 ```
 
+For development (editable install, with the test dependencies):
+
+```bash
+git clone https://github.com/Desduh/gpa.git
+cd gpa
+pip install -e ".[test]"
+```
+
 ### Requirements
 
 - Python >= 3.9
-- NumPy
-- SciPy
-- Matplotlib
+- NumPy >= 1.22
+- SciPy >= 1.8
+- Matplotlib >= 3.5
 
 ## Quick Start
 
@@ -34,13 +42,14 @@ matrix = np.array([
 ])
 
 gpa = GPA(matrix)
+results = gpa.evaluate()       # {'G1': ..., 'G2': ..., 'G3': ..., 'G4': ..., 'G4_complex': ...}
+
+gpa.plot_gradient_field()
+gpa.plot_asymmetric_gradient_field()
+gpa.plot_delaunay_triangulation()
 ```
 
-A complete example is available in:
-
-```text
-notebooks/gpa_basic_usage.ipynb
-```
+A step-by-step introduction is available in `Notebooks/gpa_tutorial.ipynb`.
 
 ## GPA Workflow
 
@@ -130,38 +139,39 @@ References: Ramos et al. (2000); Rosa et al. (2003); Sautter (2023); Barauna et 
 
 ## Main Parameters
 
-| Parameter | Description |
-|---|---|
-| `magnitude_threshold` | Minimum gradient magnitude, as a fraction of the maximum (default 0.01; 0 when `noise_sigma` is given) |
-| `radial_distance_tolerance` | Radial grouping tolerance (`greedy` only) |
-| `magnitude_tolerance` | Gradient magnitude similarity, as a fraction of the maximum |
-| `angle_tolerance` | Opposite orientation tolerance (degrees) |
-| `symmetric_position_tolerance` | Opposite position tolerance (pixels) |
-| `symmetry_method` | `"greedy"` (default, original pairing) or `"best"` (order-independent: a vector is symmetric if any candidate near its reflection passes the tests) |
-| `noise_sigma` | Noise standard deviation of the input, same units. If given, switches on a noise threshold |
-| `noise_threshold` | Number of noise standard deviations for that threshold (default 3) |
+All are arguments of `evaluate()`; the analysis center is set with `setPosition(cx, cy)` (default: the center of the matrix).
+
+| Parameter | Default | Description |
+|---|---|---|
+| `magnitude_threshold` | `0` | Minimum gradient magnitude, as a fraction (0 to 1) of the maximum inside the mask |
+| `magnitude_tolerance` | `0` | Largest difference between the moduli of two vectors for them to be a symmetric pair, as a fraction of the maximum |
+| `angle_tolerance` | `15` | Largest deviation, in degrees, from two vectors being exactly opposite |
+| `symmetric_position_tolerance` | `1` | Search window, in pixels per axis, around the mirrored position `2c - p` |
+| `mask` | `None` | Region to analyse (pixels with 0 are left out) |
+| `moments` | all | `"G1"`, `"G2"`, `"G3"` and/or `"G4"` |
+| `noise_sigma` | `None` | Noise standard deviation of the input: a single value, or a 2D map with one value per pixel (sigma image) |
+| `noise_threshold` | `3` | Number of noise standard deviations a vector must exceed (used with `noise_sigma`) |
+
+With the default `magnitude_tolerance = 0`, two vectors are a symmetric pair only if their moduli are exactly equal. In images with noise this rarely happens; consider a positive tolerance (e.g. `0.25`) for real data.
 
 ### Noise threshold
 
-Without `noise_sigma`, nothing changes: the defaults reproduce the original behaviour
-exactly. When the noise of the input is known, pass it and the vectors are filtered
-in units of noise instead of as a fraction of the maximum, so the threshold means the
-same thing for bright and faint inputs:
+When the noise of the input is known, pass it and the vectors that noise alone could produce are left out of the analysis:
 
 ```python
 g = GPA(image)
 g.setPosition(cx, cy)
-sigma = GPA.estimate_noise_sigma(image, region=~mask)   # region without structure
-g.evaluate(mask=mask, noise_sigma=sigma)                # |grad| > 3 * sigma / sqrt(2)
-g.evaluate(mask=mask, noise_sigma=sigma, noise_threshold=5)
-print(g.settings)                                       # every option actually used
+sigma = GPA.estimate_noise_sigma(image, region=background)   # region without structure
+g.evaluate(mask=mask, noise_sigma=sigma)                     # |grad| > 3 * sigma / sqrt(2)
+g.evaluate(mask=mask, noise_sigma=sigma_map)                 # one sigma per pixel
+print(g.settings)                                            # every option actually used
 ```
 
-A vector is kept if `|grad| > noise_threshold * noise_sigma / sqrt(2)`
-(`noise_sigma / sqrt(2)` is the standard deviation of each gradient component that
-white noise produces with central differences; for pure noise, `exp(-k**2/2)` of the
-vectors survive `noise_threshold = k`). If `magnitude_threshold` is also given
-explicitly, both thresholds are applied.
+With a single value, a vector is kept if `|grad| > noise_threshold * noise_sigma / sqrt(2)`, where `noise_sigma / sqrt(2)` is the standard deviation of each gradient component that white noise produces with central differences. For pure noise, a fraction `exp(-k**2/2)` of the vectors pass `noise_threshold = k` (1.1 % for k = 3). With a map, the noise is propagated through the finite differences and each vector is compared with the noise at its own position. `GPA.estimate_noise_sigma` gives a robust (MAD) estimate of a single value.
+
+### Bad pixels
+
+Non-finite pixels (NaN, inf), and pixels with a non-finite or non-positive value in a `noise_sigma` map, are left out of the analysis together with the neighbours whose finite differences use them and the mirrored positions of those pixels, so that they do not create an artificial asymmetry. They are not replaced by any value. The removed pixels are in `gpa.bad_pixel_excluded`, and the mask you passed in `gpa.user_mask`.
 
 ## Visualization
 
@@ -177,39 +187,40 @@ Visualize the Delaunay triangulation:
 gpa.plot_delaunay_triangulation()
 ```
 
-## Examples
+## Notebooks
 
-The example notebook demonstrates:
+| Notebook | Content |
+|---|---|
+| `Notebooks/gpa_tutorial.ipynb` | Step-by-step introduction: evaluate, plots, parameters, mask and noise |
+| `Notebooks/gpa_basic_usage.ipynb` | Canonical patterns, mask, noise threshold and the moments as a function of matrix size |
+| `Notebooks/gpa_visualization.ipynb` | Plotting options and diagnostic plots |
+| `Notebooks/gpa_G3_canonical_examples.ipynb` | G3 on canonical patterns, compared with the values of Sautter (2023) |
+| `Notebooks/gpa_G4_canonical_examples.ipynb` | G4 on canonical patterns |
+| `Notebooks/gpa_basic_galaxies_usage.ipynb` | GPA applied to galaxy images |
 
-- Input matrix creation
-- Gradient field visualization
-- Symmetry analysis
-- Asymmetric gradient field extraction
-- Delaunay triangulation
-- GPA descriptor calculation
+## Tests
 
-```text
-notebooks/gpa_basic_usage.ipynb
+The tests cover the input validation, the gradient field, the thresholds, the symmetry removal, the canonical patterns (with their known moments), bad pixels, per-pixel noise and the plots. Run them before pushing changes:
+
+```bash
+pip install -e ".[test]"
+python -m pytest
 ```
 
 ## Project Structure
 
 ```text
-gradient-pattern-analysis/
-│
-├── gpa/
-│   ├── __init__.py
-│   └── gpa.py
-│
-├── notebooks/
-│   └── gpa_basic_usage.ipynb
-│
-├── data/
-│   ├── gpa_framework.png
-│   └── gradient_lattice_extraction_workflow.png
-│
+gpa/
+├── src/gpa/
+│   ├── __init__.py      # public API: GPA, GPAWarning, __version__
+│   ├── gpa.py           # GPA class: gradient field, symmetry removal, G1-G4
+│   ├── _plotting.py     # plotting methods (journal style)
+│   └── _warnings.py     # GPAWarning
+├── tests/               # pytest suite
+├── Notebooks/           # tutorial and examples
+├── data/                # figures and example images
 ├── pyproject.toml
-└── README.md
+└── readme.md
 ```
 
 ## Scientific Background
