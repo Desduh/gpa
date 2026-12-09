@@ -1,11 +1,13 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "gradient-pattern-analysis"
 dynamic = ["version"]
-description = "Gradient Pattern Analysis (GPA): gradient moments G1-G4 of 2D matrices and images"
+license = "MIT"
+license-files = ["LICENSE"]
+description = "Gradient Pattern Analysis (GPA): A Python library for computing gradient-domain metrics (G1–G4) and characterizing morphological patterns in two-dimensional matrices (images)."
 readme = "readme.md"
 authors = [
     {name = "Carlos Eduardo Falandes"}
