@@ -208,16 +208,6 @@ pip install -e ".[test]"
 python -m pytest
 ```
 
-## Releasing a new version
-
-Releases are published to PyPI automatically by GitHub Actions (`.github/workflows/publish.yml`):
-
-1. Update `__version__` in `src/gpa/__init__.py` (e.g. `0.2.0` → `0.2.1`) and commit.
-2. On GitHub, create a release with a tag of the same version (e.g. `v0.2.1`).
-3. The workflow runs the tests, builds the package and uploads it to PyPI.
-
-A version number can be uploaded to PyPI only once; fix mistakes with a new version.
-
 ## Project Structure
 
 ```text
