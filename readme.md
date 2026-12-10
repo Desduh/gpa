@@ -6,7 +6,15 @@ The library analyzes gradient lattices, identifies symmetric contributions, and 
 
 ## Installation
 
-Install the library directly from GitHub:
+Install the latest release from PyPI:
+
+```bash
+pip install gradient-pattern-analysis
+```
+
+The package is imported as `gpa` (`from gpa import GPA`).
+
+Or install the development version directly from GitHub:
 
 ```bash
 pip install git+https://github.com/Desduh/gpa.git
@@ -56,7 +64,7 @@ A step-by-step introduction is available in `notebooks/01_gpa_tutorial.ipynb`.
 The GPA framework illustrates the complete process, from the input matrix to the extraction of GPA descriptors and gradient moments.
 
 <p align="center">
-  <img src="./data/gpa_framework.png" alt="GPA framework">
+  <img src="https://raw.githubusercontent.com/Desduh/gpa/main/data/gpa_framework.png" alt="GPA framework">
 </p>
 
 ### Gradient Lattice Extraction
@@ -64,7 +72,7 @@ The GPA framework illustrates the complete process, from the input matrix to the
 The gradient lattice extraction workflow is divided into six stages:
 
 <p align="center">
-  <img src="./data/fig1_gpa_overview.png" alt="Gradient lattice extraction workflow">
+  <img src="https://raw.githubusercontent.com/Desduh/gpa/main/data/fig1_gpa_overview.png" alt="Gradient lattice extraction workflow">
 </p>
 
 - **(a) Initial matrix:** input image with the analysis centre and the mask (in blue).
@@ -184,12 +192,12 @@ gpa.plot_delaunay_triangulation()
 
 | Notebook | Content |
 |---|---|
-| `Notebooks/gpa_tutorial.ipynb` | Step-by-step introduction: evaluate, plots, parameters, mask and noise |
-| `Notebooks/gpa_basic_usage.ipynb` | Canonical patterns, mask, noise threshold and the moments as a function of matrix size |
-| `Notebooks/gpa_visualization.ipynb` | Plotting options and diagnostic plots |
-| `Notebooks/gpa_G3_canonical_examples.ipynb` | G3 on canonical patterns, compared with the values of Sautter (2023) |
-| `Notebooks/gpa_G4_canonical_examples.ipynb` | G4 on canonical patterns |
-| `Notebooks/gpa_basic_galaxies_usage.ipynb` | GPA applied to galaxy images |
+| `notebooks/01_gpa_tutorial.ipynb` | Step-by-step introduction: evaluate, plots, parameters, mask and noise |
+| `notebooks/02_gpa_basic_usage.ipynb` | Canonical patterns, mask, noise threshold and the moments as a function of matrix size |
+| `notebooks/03_gpa_visualization.ipynb` | Plotting options and diagnostic plots |
+| `notebooks/04_gpa_G3_canonical_examples.ipynb` | G3 on canonical patterns, compared with the values of Sautter (2023) |
+| `notebooks/04_gpa_G4_canonical_examples.ipynb` | G4 on canonical patterns |
+| `notebooks/05_gpa_basic_galaxies_usage.ipynb` | GPA applied to galaxy images (also needs `sep` and `astropy`) |
 
 ## Tests
 
@@ -199,6 +207,16 @@ The tests cover the input validation, the gradient lattice, the thresholds, the 
 pip install -e ".[test]"
 python -m pytest
 ```
+
+## Releasing a new version
+
+Releases are published to PyPI automatically by GitHub Actions (`.github/workflows/publish.yml`):
+
+1. Update `__version__` in `src/gpa/__init__.py` (e.g. `0.2.0` → `0.2.1`) and commit.
+2. On GitHub, create a release with a tag of the same version (e.g. `v0.2.1`).
+3. The workflow runs the tests, builds the package and uploads it to PyPI.
+
+A version number can be uploaded to PyPI only once; fix mistakes with a new version.
 
 ## Project Structure
 
@@ -212,6 +230,7 @@ gpa/
 ├── tests/               # pytest suite
 ├── notebooks/           # tutorial and examples
 ├── data/                # figures and example images
+├── LICENSE
 ├── pyproject.toml
 └── readme.md
 ```
@@ -318,3 +337,6 @@ Barauna, L. O., Sautter, R. A., Rosa, R. R., Rempel, E. L., & Frery, A. C.
 
 MSc Student in Applied Computing  
 National Institute for Space Research (INPE)
+## License
+
+MIT License. See [LICENSE](https://github.com/Desduh/gpa/blob/main/LICENSE).
