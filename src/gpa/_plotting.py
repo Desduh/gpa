@@ -1,4 +1,4 @@
-"""Plotting methods of the GPA class (gradient field, asymmetric field and
+"""Plotting methods of the GPA class (gradient lattice, asymmetric lattice and
 Delaunay triangulation), in a journal style."""
 import numpy as np
 import matplotlib.pyplot as plt
@@ -211,7 +211,7 @@ class GPAPlotting:
         title=None
     ):
         """
-        Plot the asymmetric gradient field and its Delaunay triangulation.
+        Plot the asymmetric gradient lattice and its Delaunay triangulation.
 
         The triangulation is constructed from the positions of the
         remaining asymmetric gradient vectors (the tip of each arrow, as
@@ -315,7 +315,7 @@ class GPAPlotting:
             self._style_axes(ax, region, show_scale)
             plt.show()
 
-    def plot_gradient_field(
+    def plot_gradient_lattice(
         self,
         fixed_length=True,
         show_image=True,
@@ -325,7 +325,7 @@ class GPAPlotting:
         title=None
     ):
         """
-        Plot the image gradient field as a vector field.
+        Plot the image gradient lattice as a vector lattice.
 
         Each arrow represents a gradient vector:
 
@@ -340,7 +340,7 @@ class GPAPlotting:
 
         show_image : bool, default=True
             If True, display the original matrix as the background
-            of the gradient field.
+            of the gradient lattice.
 
         show_scale : bool, default=True
             If True, display the x and y axes, including tick marks
@@ -390,13 +390,13 @@ class GPAPlotting:
 
             self._set_title(
                 ax,
-                f"Gradient field ({int(valid.sum())} vectors)",
+                f"Gradient lattice ({int(valid.sum())} vectors)",
                 title,
             )
             self._style_axes(ax, region, show_scale)
             plt.show()
 
-    def plot_asymmetric_gradient_field(
+    def plot_asymmetric_gradient_lattice(
         self,
         fixed_length=True,
         show_image=True,
@@ -406,7 +406,7 @@ class GPAPlotting:
         title=None
     ):
         """
-        Plot the asymmetric gradient field obtained after removing
+        Plot the asymmetric gradient lattice obtained after removing
         symmetric gradient contributions.
 
         Parameters
@@ -418,7 +418,7 @@ class GPAPlotting:
 
         show_image : bool, default=True
             If True, display the original matrix as the background
-            of the gradient field.
+            of the gradient lattice.
 
         show_scale : bool, default=True
             If True, display the x and y axes, including tick marks
@@ -474,7 +474,7 @@ class GPAPlotting:
 
             self._set_title(
                 ax,
-                f"Asymmetric gradient field ($V_A$ = {int(valid.sum())} "
+                f"Asymmetric gradient lattice ($V_A$ = {int(valid.sum())} "
                 f"of $V$ = {self.totalVet})",
                 title,
             )

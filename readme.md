@@ -2,7 +2,7 @@
 
 Python implementation of Gradient Pattern Analysis (GPA) for characterizing spatial patterns in numerical matrices and scientific images.
 
-The library analyzes gradient fields, identifies symmetric contributions, and calculates GPA descriptors and gradient moments.
+The library analyzes gradient lattices, identifies symmetric contributions, and calculates GPA descriptors and gradient moments.
 
 ## Installation
 
@@ -44,12 +44,12 @@ matrix = np.array([
 gpa = GPA(matrix)
 results = gpa.evaluate()       # {'G1': ..., 'G2': ..., 'G3': ..., 'G4': ..., 'G4_complex': ...}
 
-gpa.plot_gradient_field()
-gpa.plot_asymmetric_gradient_field()
+gpa.plot_gradient_lattice()
+gpa.plot_asymmetric_gradient_lattice()
 gpa.plot_delaunay_triangulation()
 ```
 
-A step-by-step introduction is available in `Notebooks/gpa_tutorial.ipynb`.
+A step-by-step introduction is available in `notebooks/01_gpa_tutorial.ipynb`.
 
 ## GPA Workflow
 
@@ -61,22 +61,24 @@ The GPA framework illustrates the complete process, from the input matrix to the
 
 ### Gradient Lattice Extraction
 
-The gradient lattice extraction workflow is divided into four main stages:
+The gradient lattice extraction workflow is divided into six stages:
 
 <p align="center">
-  <img src="./data/gradient_lattice_extraction_workflow.png" alt="Gradient lattice extraction workflow">
+  <img src="./data/fig1_gpa_overview.png" alt="Gradient lattice extraction workflow">
 </p>
 
-- **(a) Initial matrix:** input scalar field.
-- **(b) Gradient lattice extraction:** calculation of the spatial gradient.
-- **(c) Low-magnitude gradient removal:** removal of weak gradient vectors.
-- **(d) Symmetry-based gradient removal:** removal of approximately symmetric gradient contributions.
+- **(a) Initial matrix:** input image with the analysis centre and the mask (in blue).
+- **(b) Gradient lattice extraction:** computation of the spatial gradient at each pixel.
+- **(c) Low-magnitude gradient removal:** removal of weak gradient vectors below the magnitude threshold.
+- **(d) Find the mirror partner:** for each vector at *p*, search for candidates around the mirror point *p′* = 2*c* − *p*.
+- **(e) Compare the two vectors:** a candidate is symmetric if it is opposite to the vector at *p*, within the angle and magnitude tolerances; if any candidate passes, the vector is removed.
+- **(f) Asymmetric lattice:** the vectors that remain after the removal of the symmetric ones.
 
-The resulting asymmetric gradient field is used for the subsequent GPA analysis.
+The resulting asymmetric gradient lattice is used for the subsequent GPA analysis.
 
 ## Gradient Moments
 
-After the symmetry removal, the GPA moments are computed from the asymmetric gradient field. In the equations below, $V$ is the number of valid gradient vectors (inside the mask and above the magnitude threshold), $V_A$ is the number of asymmetric vectors that remain, and $v_i$ is an asymmetric gradient vector.
+After the symmetry removal, the GPA moments are computed from the asymmetric gradient lattice. In the equations below, $V$ is the number of valid gradient vectors (inside the mask and above the magnitude threshold), $V_A$ is the number of asymmetric vectors that remain, and $v_i$ is an asymmetric gradient vector.
 
 | Moment | Measures | Range | Symmetric | Laminar | Random |
 |---|---|---|---|---|---|
@@ -109,7 +111,7 @@ With $u_i = (\cos\varphi_i, \sin\varphi_i)$ the direction of the gradient and $r
 
 $$G_3 = \frac{V_A}{V} + \frac{1}{2V_A}\sum_{i=1}^{V_A}\left(u_i \cdot r_i + 1\right)$$
 
-$u_i \cdot r_i$ is $+1$ for a vector pointing away from the center, $0$ for a tangential vector and $-1$ for a vector pointing towards it. This implementation returns twice the value of Sautter (2023, Eq. 2.6), so that G1, G2 and G3 share the range $[0, 2]$; the original value is stored in `gpa.G3_normalized`.
+$u_i \cdot r_i$ is $+1$ for a vector pointing away from the center, $0$ for a tangential vector and $-1$ for a vector pointing towards it. This implementation returns twice the value of Sautter (2023, Eq. 2.6), so that G1, G2 and G3 share the range $[0, 2]$.
 
 References: Sautter (2023); Sautter, Rosa & Pontes (2023); Barauna et al. (2024).
 
@@ -127,15 +129,6 @@ References: Ramos et al. (2000); Rosa et al. (2003); Sautter (2023); Barauna et 
 
 - If no asymmetric vector remains ($V_A = 0$), G1, G2, G3 and G4 are 0.
 - If there is no valid vector ($V = 0$), G2, G3 and G4 are NaN, with a warning.
-
-## Implementation Status
-
-| Component | Status |
-|---|---|
-| G1 | Implemented |
-| G2 | Implemented |
-| G3 | Implemented |
-| G4 | Implemented |
 
 ## Main Parameters
 
@@ -175,10 +168,10 @@ Non-finite pixels (NaN, inf), and pixels with a non-finite or non-positive value
 
 ## Visualization
 
-Visualize the gradient field:
+Visualize the gradient lattice:
 
 ```python
-gpa.plot_gradient_field()
+gpa.plot_gradient_lattice()
 ```
 
 Visualize the Delaunay triangulation:
@@ -200,7 +193,7 @@ gpa.plot_delaunay_triangulation()
 
 ## Tests
 
-The tests cover the input validation, the gradient field, the thresholds, the symmetry removal, the canonical patterns (with their known moments), bad pixels, per-pixel noise and the plots. Run them before pushing changes:
+The tests cover the input validation, the gradient lattice, the thresholds, the symmetry removal, the canonical patterns (with their known moments), bad pixels, per-pixel noise and the plots. Run them before pushing changes:
 
 ```bash
 pip install -e ".[test]"
@@ -213,11 +206,11 @@ python -m pytest
 gpa/
 ├── src/gpa/
 │   ├── __init__.py      # public API: GPA, GPAWarning, __version__
-│   ├── gpa.py           # GPA class: gradient field, symmetry removal, G1-G4
+│   ├── gpa.py           # GPA class: gradient lattice, symmetry removal, G1-G4
 │   ├── _plotting.py     # plotting methods (journal style)
 │   └── _warnings.py     # GPAWarning
 ├── tests/               # pytest suite
-├── Notebooks/           # tutorial and examples
+├── notebooks/           # tutorial and examples
 ├── data/                # figures and example images
 ├── pyproject.toml
 └── readme.md

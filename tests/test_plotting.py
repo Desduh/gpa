@@ -8,7 +8,7 @@ from gpa import GPA
 
 from patterns import gaussian, laminar, shuffled
 
-PLOTS = ["plot_gradient_field", "plot_asymmetric_gradient_field", "plot_delaunay_triangulation"]
+PLOTS = ["plot_gradient_lattice", "plot_asymmetric_gradient_lattice", "plot_delaunay_triangulation"]
 
 
 @pytest.fixture
@@ -41,13 +41,13 @@ def test_plot_methods_run(evaluated, no_show, method, options):
         assert ax.get_title() == ""
 
 
-@pytest.mark.parametrize("method", ["plot_gradient_field", "plot_asymmetric_gradient_field"])
+@pytest.mark.parametrize("method", ["plot_gradient_lattice", "plot_asymmetric_gradient_lattice"])
 def test_vector_length_option(evaluated, no_show, method):
     getattr(evaluated, method)(fixed_length=False, color="black")
     assert plt.get_fignums()
 
 
-@pytest.mark.parametrize("method", ["plot_asymmetric_gradient_field", "plot_delaunay_triangulation"])
+@pytest.mark.parametrize("method", ["plot_asymmetric_gradient_lattice", "plot_delaunay_triangulation"])
 def test_nothing_to_plot_for_a_symmetric_pattern(no_show, capsys, method):
     g = GPA(gaussian(21))
     g.evaluate()
@@ -69,6 +69,6 @@ def test_plots_with_bad_pixels_and_mask(no_show):
 
 def test_style_is_not_applied_globally(evaluated, no_show):
     before = dict(matplotlib.rcParams)
-    evaluated.plot_gradient_field()
+    evaluated.plot_gradient_lattice()
     assert dict(matplotlib.rcParams) == before
     assert isinstance(GPA.STYLE, dict) and "font.family" in GPA.STYLE

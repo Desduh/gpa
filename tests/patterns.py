@@ -53,8 +53,8 @@ def shuffled(n, seed):
 
 def rotational_vortex_gpa(n, center_offset=0.0):
     """
-    GPA object whose gradient field is a counter-clockwise rotation about the
-    center. A gradient field cannot circulate, so the field is given by
+    GPA object whose gradient lattice is a counter-clockwise rotation about the
+    center. A gradient lattice cannot circulate, so the lattice is given by
     replacing GPA.gradient.
     """
     c = (n - 1) / 2

@@ -82,7 +82,7 @@ def test_one_armed_spiral_is_asymmetric_with_cancelling_alignment():
 
 
 @pytest.mark.parametrize("outwards, expected", [(True, 2.0), (False, 1.0)])
-def test_radial_field_without_symmetry_removal(outwards, expected):
+def test_radial_lattice_without_symmetry_removal(outwards, expected):
     """Center between pixels and no search window: no vector is paired."""
     c = (10.25, 10.25)
     g, res = run(radial(21, c, outwards), center=c, symmetric_position_tolerance=0)

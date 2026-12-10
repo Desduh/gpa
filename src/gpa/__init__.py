@@ -2,8 +2,8 @@
 Gradient Pattern Analysis (GPA).
 
 Characterizes spatial patterns in 2D matrices and images through their
-gradient field: the gradient vectors that are symmetric about a center are
-removed, and the asymmetric field is described by four gradient moments,
+gradient lattice: the gradient vectors that are symmetric about a center are
+removed, and the asymmetric lattice is described by four gradient moments,
 G1 (Delaunay triangulation), G2 (moduli), G3 (phases) and G4 (complex
 entropy).
 

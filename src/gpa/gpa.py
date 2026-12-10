@@ -1,4 +1,4 @@
-"""Gradient Pattern Analysis (GPA): gradient field, symmetry removal and the
+"""Gradient Pattern Analysis (GPA): gradient lattice, symmetry removal and the
 gradient moments G1, G2, G3 and G4."""
 import numpy as np
 from numpy.typing import NDArray
@@ -16,7 +16,7 @@ class GPA(GPAPlotting):
 
         This class implements the Gradient Pattern Analysis (GPA) method for
         two-dimensional images. Given an input image, it computes the gradient
-        field, removes radially symmetric gradient vectors with respect to a
+        lattice, removes radially symmetric gradient vectors with respect to a
         reference center, and evaluates the four GPA moments (G1, G2, G3, and G4).
 
         Reference
@@ -80,14 +80,14 @@ class GPA(GPAPlotting):
         self.cx = (self.cols - 1) / 2
         self.cy = (self.rows - 1) / 2
 
-        # Gradient field components:
+        # Gradient lattice components:
         #
         # ∇I = (Gx, Gy)
         #
         self.gradient_dx = None
         self.gradient_dy = None
 
-        # Gradient field after removing
+        # Gradient lattice after removing
         # radially symmetric vectors
         self.gradient_asymmetric_dx = None
         self.gradient_asymmetric_dy = None
@@ -154,7 +154,7 @@ class GPA(GPAPlotting):
         gradient moments.
 
         The analysis removes radially symmetric contributions from the
-        gradient field before computing the selected GPA moments.
+        gradient lattice before computing the selected GPA moments.
 
         Parameters
         ----------
@@ -432,7 +432,7 @@ class GPA(GPAPlotting):
                 stacklevel=3
             )
 
-        # Compute the image gradient field, as well as the
+        # Compute the image gradient lattice, as well as the
         # corresponding magnitudes and orientations.
         self._setGradients()
 
@@ -459,7 +459,7 @@ class GPA(GPAPlotting):
         }
 
         # Remove radially symmetric gradient vectors,
-        # producing the asymmetric gradient field.
+        # producing the asymmetric gradient lattice.
         self._update_asymmetric_mat(
             magnitude_tolerance,
             angle_tolerance,
@@ -483,7 +483,7 @@ class GPA(GPAPlotting):
         
     def _setGradients(self):
         """
-        Compute the image gradient field and its associated properties.
+        Compute the image gradient lattice and its associated properties.
 
         For an image I(x, y), the gradient is defined as:
 
@@ -815,7 +815,7 @@ class GPA(GPAPlotting):
             order=1: d = I[i+1] - I[i]                sigma = 1.4826 MAD(d) / sqrt(2)
             order=2: d = I[i-1] - 2 I[i] + I[i+1]     sigma = 1.4826 MAD(d) / sqrt(6)
 
-        ``order=2`` also cancels locally linear variations of the field
+        ``order=2`` also cancels locally linear variations of the lattice
         (e.g. the profile of a galaxy), so it can be used on the whole
         image; ``order=1`` needs a region without structure.
 
@@ -927,7 +927,7 @@ class GPA(GPAPlotting):
 
         # IDL factor, computed only over the asymmetric vectors inside
         # the mask (pixels outside the mask are never zeroed, so using
-        # the full field would let other sources set the scale).
+        # the full lattice would let other sources set the scale).
         dx_valid = dx.ravel()[naozero]
         dy_valid = dy.ravel()[naozero]
 

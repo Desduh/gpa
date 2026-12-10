@@ -1,4 +1,4 @@
-"""The building blocks: gradient field, thresholds and symmetry removal."""
+"""The building blocks: gradient lattice, thresholds and symmetry removal."""
 import numpy as np
 import pytest
 
@@ -64,7 +64,7 @@ def test_counts_are_consistent():
     assert g.totalVet == valid.sum()
     assert g.totalAssimetric == len(g.nremovedP)
     assert g.totalAssimetric + g.symmetric_map[valid].sum() == g.totalVet
-    # Removed vectors are zero in the asymmetric field, the others are kept.
+    # Removed vectors are zero in the asymmetric lattice, the others are kept.
     r, c = g.removedP.T
     assert np.all(g.gradient_asymmetric_dx[r, c] == 0)
     r, c = g.nremovedP.T
@@ -122,7 +122,7 @@ def test_magnitude_tolerance_controls_the_pairing():
 def test_angle_tolerance_controls_the_pairing():
     n = 21
     y, x = np.indices((n, n))
-    # Radial field whose direction is rotated by 10 degrees on one side.
+    # Radial lattice whose direction is rotated by 10 degrees on one side.
     image = radial(n, (10, 10))
     rot = np.deg2rad(10)
     xr = np.cos(rot) * (x - 10) - np.sin(rot) * (y - 10)

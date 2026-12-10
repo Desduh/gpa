@@ -21,8 +21,8 @@ def gaussian(amplitude=100.0, sigma=6.0):
     return amplitude * np.exp(-((X - C) ** 2 + (Y - C) ** 2) / (2 * sigma**2))
 
 
-def evaluate(field, **kwargs):
-    g = GPA(np.asarray(field, dtype=np.float64))
+def evaluate(lattice, **kwargs):
+    g = GPA(np.asarray(lattice, dtype=np.float64))
     res = g.evaluate(**kwargs)
     return g, res
 
@@ -31,9 +31,9 @@ def evaluate(field, **kwargs):
 
 @pytest.mark.parametrize("bad_value", [np.nan, np.inf, -np.inf])
 def test_non_finite_pixel_does_not_break_the_analysis(bad_value):
-    field = gaussian()
-    field[5, 5] = bad_value
-    g, res = evaluate(field)
+    lattice = gaussian()
+    lattice[5, 5] = bad_value
+    g, res = evaluate(lattice)
     assert all(np.isfinite(res[k]) for k in ("G1", "G2", "G3", "G4"))
     assert g.n_bad_pixels == 1
     # The pixel and its 4 neighbours (central-difference stencil) ...
@@ -47,12 +47,12 @@ def test_non_finite_pixel_does_not_break_the_analysis(bad_value):
 @pytest.mark.parametrize("size", [41, 40])
 @pytest.mark.parametrize("position", [(5, 5), (14, 22), (19, 20), (0, 13)])
 def test_bad_pixel_does_not_create_asymmetry(size, position):
-    """A symmetric field stays symmetric (G2 = 0) with a NaN anywhere."""
+    """A symmetric lattice stays symmetric (G2 = 0) with a NaN anywhere."""
     yy, xx = np.indices((size, size))
     c = (size - 1) / 2
-    field = 100 * np.exp(-((xx - c) ** 2 + (yy - c) ** 2) / 72.0)
-    field[position] = np.nan
-    g = GPA(field)
+    lattice = 100 * np.exp(-((xx - c) ** 2 + (yy - c) ** 2) / 72.0)
+    lattice[position] = np.nan
+    g = GPA(lattice)
     res = g.evaluate(moments=["G2", "G3"])
     assert g.totalAssimetric == 0
     assert res["G2"] == 0.0 and res["G3"] == 0.0
@@ -61,9 +61,9 @@ def test_bad_pixel_does_not_create_asymmetry(size, position):
 def test_bad_pixel_mirror_follows_the_analysis_center():
     """Off-center analysis: the mirror is taken about setPosition()."""
     yy, xx = np.indices((N, N))
-    field = 100 * np.exp(-((xx - 17) ** 2 + (yy - 23) ** 2) / 72.0)
-    field[30, 20] = np.nan
-    g = GPA(field)
+    lattice = 100 * np.exp(-((xx - 17) ** 2 + (yy - 23) ** 2) / 72.0)
+    lattice[30, 20] = np.nan
+    g = GPA(lattice)
     g.setPosition(17, 23)
     g.evaluate(moments="G2")
     assert not g.mask[2 * 23 - 30, 2 * 17 - 20]
@@ -80,15 +80,15 @@ def test_masking_only_the_stencil_would_leave_unpaired_vectors():
 
 def test_non_finite_pixel_equals_masking_its_stencil_and_mirror():
     """A NaN must give exactly the result of masking the same 10 pixels."""
-    field = gaussian() + np.random.default_rng(1).normal(0, 1, (N, N))
-    with_nan = field.copy()
+    lattice = gaussian() + np.random.default_rng(1).normal(0, 1, (N, N))
+    with_nan = lattice.copy()
     with_nan[12, 30] = np.nan
 
     stencil = np.zeros((N, N), dtype=bool)
     for dy, dx in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]:
         stencil[12 + dy, 30 + dx] = True
         stencil[int(2 * C) - 12 - dy, int(2 * C) - 30 - dx] = True
-    clean = field.copy()
+    clean = lattice.copy()
     clean[12, 30] = 0.0  # any finite value: this pixel is masked
 
     kw = dict(magnitude_tolerance=0.25, noise_sigma=1.0)
@@ -99,11 +99,11 @@ def test_non_finite_pixel_equals_masking_its_stencil_and_mirror():
 
 
 def test_user_mask_is_kept():
-    field = gaussian()
-    field[5, 5] = np.nan
+    lattice = gaussian()
+    lattice[5, 5] = np.nan
     mask = np.ones((N, N))
     mask[:, :3] = 0
-    g, _ = evaluate(field, mask=mask)
+    g, _ = evaluate(lattice, mask=mask)
     assert np.array_equal(g.user_mask, mask.astype(np.float32))
     assert not g.mask[:, :3].any()
 
@@ -111,9 +111,9 @@ def test_user_mask_is_kept():
 # ---------------------------------------------------------------- per-pixel noise
 
 def test_constant_map_equals_single_value_inside_the_image():
-    field = gaussian() + np.random.default_rng(3).normal(0, 1, (N, N))
-    g1, _ = evaluate(field, noise_sigma=1.0)
-    g2, _ = evaluate(field, noise_sigma=np.full((N, N), 1.0))
+    lattice = gaussian() + np.random.default_rng(3).normal(0, 1, (N, N))
+    g1, _ = evaluate(lattice, noise_sigma=1.0)
+    g2, _ = evaluate(lattice, noise_sigma=np.full((N, N), 1.0))
     inner = (slice(1, -1), slice(1, -1))
     assert np.allclose(g1.gradient_noise[inner], g2.gradient_noise[inner])
     assert np.array_equal(g1.above_threshold[inner], g2.above_threshold[inner])
@@ -174,11 +174,11 @@ def test_structure_in_a_quiet_region_survives_a_noisy_mirror():
 
 
 def test_bad_noise_values_are_bad_pixels():
-    field = gaussian()
+    lattice = gaussian()
     sigma = np.ones((N, N))
     sigma[3, 3] = 0.0
     sigma[7, 9] = np.nan
-    g, res = evaluate(field, noise_sigma=sigma)
+    g, res = evaluate(lattice, noise_sigma=sigma)
     assert g.n_bad_pixels == 2
     assert np.isfinite(res["G2"])
 
@@ -192,5 +192,5 @@ def test_invalid_noise_map_raises():
 
 def test_estimate_noise_sigma():
     rng = np.random.default_rng(5)
-    field = gaussian() + rng.normal(0, 2.0, (N, N))
-    assert GPA.estimate_noise_sigma(field, order=2) == pytest.approx(2.0, rel=0.15)
+    lattice = gaussian() + rng.normal(0, 2.0, (N, N))
+    assert GPA.estimate_noise_sigma(lattice, order=2) == pytest.approx(2.0, rel=0.15)
