@@ -7,11 +7,12 @@ name = "gradient-pattern-analysis"
 dynamic = ["version"]
 license = "MIT"
 license-files = ["LICENSE"]
-description = "Gradient Pattern Analysis (GPA): A Python library for computing gradient-domain metrics (G1–G4) and characterizing morphological patterns in two-dimensional matrices (images)."
+description = "Gradient Pattern Analysis (GPA): A Python library and reference implementation for computing the gradient moments (G₁–G₄) and characterizing morphological patterns in regular two-dimensional lattices, such as matrices and images"
 readme = "readme.md"
 authors = [
     { name = "Carlos Eduardo Falandes", email = "eduardofalandess@gmail.com" },
-    { name = "Reinaldo Roberto Rosa", email = "reinaldo.rosa@inpe.br" }
+    { name = "Reinaldo Roberto Rosa", email = "reinaldo.rosa@inpe.br" },
+    { name = "Mariana Rubet", email = "rubetmariana@gmail.com" }
 ]
 requires-python = ">=3.10"
 dependencies = [

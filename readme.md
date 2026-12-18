@@ -14,20 +14,6 @@ pip install gradient-pattern-analysis
 
 The package is imported as `gpa` (`from gpa import GPA`).
 
-Or install the development version directly from GitHub:
-
-```bash
-pip install git+https://github.com/Desduh/gpa.git
-```
-
-For development (editable install, with the test dependencies):
-
-```bash
-git clone https://github.com/Desduh/gpa.git
-cd gpa
-pip install -e ".[test]"
-```
-
 ### Requirements
 
 - Python >= 3.10
@@ -49,12 +35,12 @@ matrix = np.array([
     [1, 1, 1, 1, 1]
 ])
 
-gpa = GPA(matrix)
-results = gpa.evaluate()       # {'G1': ..., 'G2': ..., 'G3': ..., 'G4': ..., 'G4_complex': ...}
+g = GPA(matrix)
+results = g.evaluate()       # {'G1': ..., 'G2': ..., 'G3': ..., 'G4': ..., 'G4_complex': ...}
 
-gpa.plot_gradient_lattice()
-gpa.plot_asymmetric_gradient_lattice()
-gpa.plot_delaunay_triangulation()
+g.plot_gradient_lattice()
+g.plot_asymmetric_gradient_lattice()
+g.plot_delaunay_triangulation()
 ```
 
 A step-by-step introduction is available in `notebooks/01_gpa_tutorial.ipynb`.
