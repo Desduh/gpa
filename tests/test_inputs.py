@@ -119,16 +119,29 @@ def test_results_are_python_numbers():
 
 def test_settings_record_the_options_used():
     g = GPA(M)
-    g.evaluate(magnitude_tolerance=0.25, noise_sigma=2.0)
+    g.evaluate(magnitude_tolerance=0.25, noise_sigma=2.0, noise_threshold=3)
     s = g.settings
     assert s["magnitude_tolerance"] == 0.25
     assert s["noise_sigma"] == 2.0
-    assert s["noise_threshold"] == 3.0          # default with noise_sigma
+    assert s["noise_threshold"] == 3
     assert s["n_bad_pixels"] == 0
 
 
 def test_evaluate_can_be_called_again():
     g = GPA(M)
     first = g.evaluate()
-    g.evaluate(noise_sigma=1.0)
+    g.evaluate(noise_sigma=1.0, noise_threshold=3)
     assert g.evaluate() == first
+
+
+def test_noise_sigma_without_threshold_applies_no_noise_cut():
+    """noise_threshold=None: noise_sigma does not filter any vector."""
+    rng = np.random.default_rng(0)
+    img = rng.normal(0, 1, (21, 21))
+    plain = GPA(img)
+    plain.evaluate(magnitude_threshold=0)
+    with_sigma = GPA(img)
+    with_sigma.evaluate(magnitude_threshold=0, noise_sigma=1.0)
+    assert with_sigma.totalVet == plain.totalVet
+    assert with_sigma.settings["noise_threshold"] is None
+    assert with_sigma.gradient_noise is None

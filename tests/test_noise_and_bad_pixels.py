@@ -74,7 +74,7 @@ def test_masking_only_the_stencil_would_leave_unpaired_vectors():
     stencil = np.zeros((N, N), dtype=bool)
     for dy, dx in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]:
         stencil[14 + dy, 24 + dx] = True
-    g, res = evaluate(gaussian(), mask=(~stencil).astype(float))
+    g, res = evaluate(gaussian(), mask=(~stencil).astype(float), magnitude_threshold=0, magnitude_tolerance=0)
     assert g.totalAssimetric > 0 and res["G2"] > 0
 
 
@@ -91,7 +91,7 @@ def test_non_finite_pixel_equals_masking_its_stencil_and_mirror():
     clean = lattice.copy()
     clean[12, 30] = 0.0  # any finite value: this pixel is masked
 
-    kw = dict(magnitude_tolerance=0.25, noise_sigma=1.0)
+    kw = dict(magnitude_tolerance=0.25, noise_sigma=1.0, noise_threshold=3)
     _, a = evaluate(with_nan, **kw)
     _, b = evaluate(clean, mask=(~stencil).astype(float), **kw)
     for k in ("G1", "G2", "G3", "G4"):
@@ -112,8 +112,8 @@ def test_user_mask_is_kept():
 
 def test_constant_map_equals_single_value_inside_the_image():
     lattice = gaussian() + np.random.default_rng(3).normal(0, 1, (N, N))
-    g1, _ = evaluate(lattice, noise_sigma=1.0)
-    g2, _ = evaluate(lattice, noise_sigma=np.full((N, N), 1.0))
+    g1, _ = evaluate(lattice, noise_sigma=1.0, noise_threshold=3)
+    g2, _ = evaluate(lattice, noise_sigma=np.full((N, N), 1.0), noise_threshold=3)
     inner = (slice(1, -1), slice(1, -1))
     assert np.allclose(g1.gradient_noise[inner], g2.gradient_noise[inner])
     assert np.array_equal(g1.above_threshold[inner], g2.above_threshold[inner])
@@ -166,7 +166,7 @@ def test_structure_in_a_quiet_region_survives_a_noisy_mirror():
     """
     sigma = np.where(X < C, 1.0, 5.0)
     bump = 15.0 * np.exp(-((X - 10) ** 2 + (Y - 20) ** 2) / (2 * 2.0**2))
-    g, _ = evaluate(bump, noise_sigma=sigma, moments="G2")
+    g, _ = evaluate(bump, noise_sigma=sigma, noise_threshold=3, moments="G2")
     near_bump = np.hypot(X - 10, Y - 20) < 4
     mirror = np.hypot(X - 30, Y - 20) < 4
     assert g.above_threshold[near_bump].sum() > 10
@@ -178,7 +178,7 @@ def test_bad_noise_values_are_bad_pixels():
     sigma = np.ones((N, N))
     sigma[3, 3] = 0.0
     sigma[7, 9] = np.nan
-    g, res = evaluate(lattice, noise_sigma=sigma)
+    g, res = evaluate(lattice, noise_sigma=sigma, noise_threshold=3)
     assert g.n_bad_pixels == 2
     assert np.isfinite(res["G2"])
 

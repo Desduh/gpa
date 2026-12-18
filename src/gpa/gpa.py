@@ -140,121 +140,86 @@ class GPA(GPAPlotting):
 
     def evaluate(
         self,
-        magnitude_threshold=0,
-        magnitude_tolerance=0,
+        magnitude_threshold=0.01,
+        magnitude_tolerance=0.1,
         angle_tolerance=15,
         symmetric_position_tolerance=1,
         mask=None,
         moments=["G1", "G2", "G3", "G4"],
         noise_sigma=None,
         noise_threshold=None,
-    ):
+    ):        
         """
-        Perform Gradient Pattern Analysis (GPA) and compute the selected
-        gradient moments.
+        Compute the GPA moments of the matrix.
 
-        The analysis removes radially symmetric contributions from the
-        gradient lattice before computing the selected GPA moments.
+        Gradient vectors that have a symmetric partner about the analysis
+        centre (see ``setPosition``) are removed, and the moments are
+        computed from the asymmetric vectors that remain.
 
         Parameters
         ----------
-        magnitude_threshold : float, default 0
-            Minimum gradient magnitude, as a fraction (0 to 1) of the maximum
-            gradient magnitude inside the mask: a vector is analysed only if
-            ``|grad| / max|grad| > magnitude_threshold``.
-
-        magnitude_tolerance : float, default 0
-            Maximum difference between the magnitudes of two gradient vectors
-            for them to be considered symmetric, as a fraction of the maximum
-            gradient magnitude.
-
+        magnitude_threshold : float, default 0.01
+            Ignore vectors weaker than this fraction of the largest
+            gradient modulus (0 to 1). Removes flat regions.
+        magnitude_tolerance : float, default 0.1
+            Two vectors can pair if their moduli differ by at most this
+            fraction of the largest modulus.
         angle_tolerance : float, default 15
-            Angular tolerance, in degrees, for considering two gradient
-            vectors approximately opposite.
-
+            Two vectors can pair if they are opposite within this angle,
+            in degrees.
         symmetric_position_tolerance : float, default 1
-            Tolerance, in pixels along each axis, around the mirrored
-            position ``2c - p`` where a symmetric partner is searched.
-
-        mask : numpy.ndarray or None, default None
-            Binary mask defining the valid image region. If ``None``, the
-            entire image is considered.
-
-        moments : str, list or tuple of str, or None, default all
-            GPA moments to compute: ``"G1"``, ``"G2"``, ``"G3"`` and/or
-            ``"G4"``. If ``None``, all four are computed.
-
-        noise_sigma : float, numpy.ndarray or None, default None
-            Standard deviation of the noise of the input matrix, in the same
-            units as the matrix. Either:
-
-            - a single value (for images, the background rms). A vector is
-              analysed only if
-
-                  |grad| > noise_threshold * noise_sigma / sqrt(2),
-
-              where ``noise_sigma / sqrt(2)`` is the standard deviation of
-              each gradient component that white noise produces with central
-              differences; or
-
-            - a 2D array with the shape of the matrix, one standard deviation
-              per pixel (the "sigma image" or weight map, as in statmorph;
-              a map in variance or inverse variance must be converted
-              first). The noise of each gradient component is propagated
-              through the finite-difference stencil,
-
-                  sigma_gx(x)^2 = (sigma(x+1)^2 + sigma(x-1)^2) / 4
-
-              (one-sided differences at the borders), and a vector is
-              analysed only if
-              ``|grad| > noise_threshold * sqrt((sigma_gx^2 + sigma_gy^2)/2)``.
-              For a constant map this equals the single-value rule inside
-              the image. Each vector is judged by the noise at its own
-              position. Pixels with a non-finite or non-positive sigma are
-              treated as bad pixels.
-
-            The per-pixel threshold is stored in ``self.gradient_noise``.
-
+            Search radius, in pixels, around the mirrored position of each
+            vector. Use at least twice the uncertainty of the centre;
+            values above 3 are not recommended.
+        mask : ndarray or None, default None
+            Pixels to analyse (non-zero = analysed). Should be symmetric
+            about the centre. ``None`` analyses the whole matrix.
+        moments : str or list of str, default all
+            Moments to compute, e.g. ``"G2"`` or ``["G1", "G2"]``.
+            Leaving out ``"G1"`` makes large images much faster.
+        noise_sigma : float, ndarray or None, default None
+            Noise standard deviation of the matrix: one value (e.g. the
+            background rms) or a per-pixel map with the matrix shape.
+            Pixels where the map is not finite or not positive are
+            treated as bad pixels.
         noise_threshold : float or None, default None
-            Number of noise standard deviations used with ``noise_sigma``
-            (``None`` means 3). Ignored, with a warning, without
-            ``noise_sigma``.
-
-        Bad pixels
-        ----------
-        Non-finite pixels (NaN, inf) of the matrix, and pixels with a
-        non-finite or non-positive value in a ``noise_sigma`` map, are
-        treated as bad. A bad pixel spoils the central differences of its
-        four neighbours, so the bad pixel and those neighbours are removed
-        from the analysis. They are not replaced by any value: they are
-        masked, together with their mirrored positions 2c - p, so that the
-        vectors there are not counted as asymmetric for lack of a partner
-        (``self.mask`` is updated; the mask you passed is kept in
-        ``self.user_mask``). The bad pixels are stored in
-        ``self.bad_pixels``, the pixels whose differences use them in
-        ``self.bad_pixel_footprint``, and all the pixels removed (with the
-        mirrored ones) in ``self.bad_pixel_excluded``.
+            With ``noise_sigma``, keep only vectors above this many noise
+            standard deviations of the gradient (3 lets about 1% of pure
+            noise through). ``None`` applies no noise cut.
 
         Returns
         -------
         dict
-            The computed GPA moments, keyed by name. When G4 is requested,
-            it also holds ``"G4_complex"``, the complex entropy whose
-            modulus is G4.
+            The requested moments (``"G1"`` to ``"G4"``); with G4, also
+            ``"G4_complex"``. The parameters used are stored in
+            ``self.settings``.
 
         Raises
         ------
         ValueError
-            If a parameter has an invalid value, if the mask shape does not
-            match the input matrix, or if an invalid moment is requested.
-        TypeError
-            If ``moments`` is not a string, list, tuple, or ``None``.
+            Invalid parameter value, mask or noise map with the wrong
+            shape, or unknown moment.
 
         Warns
         -----
         GPAWarning
-            For parameter values that may distort the results, and when a
-            moment is undefined (NaN is returned).
+            Parameters likely to distort the results, or a moment that is
+            undefined (returned as NaN).
+
+        Notes
+        -----
+        - NaN and inf pixels are excluded together with their neighbours
+          and their mirrored positions, so missing data does not create
+          asymmetry. No value is substituted.
+        - With a noise map, each vector is compared with the noise at its
+          own position, propagated through the finite differences.
+
+        Examples
+        --------
+        >>> gpa = GPA(image)
+        >>> gpa.setPosition(cx, cy)
+        >>> gpa.evaluate(moments=["G2", "G3"], noise_sigma=0.05,
+        ...              noise_threshold=3)
         """
 
         if moments is None:
@@ -282,8 +247,8 @@ class GPA(GPAPlotting):
                         "The noise_sigma map has no finite positive value."
                     )
             if noise_threshold is None:
-                noise_threshold = 3.0
-            if noise_threshold < 0:
+                pass  # no noise threshold: noise_sigma only flags bad pixels
+            elif noise_threshold < 0:
                 raise ValueError(
                     "noise_threshold must be non-negative."
                 )
@@ -730,7 +695,9 @@ class GPA(GPAPlotting):
         # Same float32 operation as the original element-wise test,
         # so the default is bit-for-bit identical.
         above = (mods / max_grad) > magnitude_threshold
-        if noise_map is not None:
+        if noise_threshold is None:
+            pass
+        elif noise_map is not None:
             # Each vector is judged by the noise at its own position: a
             # structure can be significant on one side of the galaxy and
             # not at the opposite position.
@@ -931,12 +898,11 @@ class GPA(GPAPlotting):
         dx_valid = dx.ravel()[naozero]
         dy_valid = dy.ravel()[naozero]
 
-        factor = 1.0 / (
-            2.0 * np.sqrt(
-                np.abs(np.max(dx_valid))**2 +
-                np.abs(np.max(dy_valid))**2
-            )
-        )
+        # Largest modulus of the asymmetric vectors: every vertex lies
+        # within half a pixel of its pixel, and the scale is invariant
+        # under rotations and reflections (the original IDL code used the
+        # signed maxima of the components, which is not).
+        factor = 1.0 / (2.0 * np.max(np.hypot(dx_valid, dy_valid)))
 
         # Convert flattened IDL indices to (row, column)
         rows, cols = np.unravel_index(

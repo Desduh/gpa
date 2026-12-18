@@ -76,7 +76,7 @@ def test_laminar_in_any_direction():
 # ---------------------------------------------------------------- G3
 
 def test_one_armed_spiral_is_asymmetric_with_cancelling_alignment():
-    g, res = run(spiral(21, arms=1))
+    g, res = run(spiral(21, arms=1), magnitude_threshold=0, magnitude_tolerance=0)
     assert g.totalAssimetric == g.totalVet
     assert res["G3"] == pytest.approx(1.5)
 
@@ -131,7 +131,7 @@ def test_g4_is_nan_when_the_vectors_cancel():
 # ---------------------------------------------------------------- random
 
 def test_random_pattern_is_close_to_maximal_asymmetry():
-    res = [run(shuffled(33, seed=s))[1] for s in range(5)]
+    res = [run(shuffled(33, seed=s), magnitude_threshold=0, magnitude_tolerance=0)[1] for s in range(5)]
     assert 1.9 < np.mean([r["G1"] for r in res]) <= 2.0
     assert 1.9 < np.mean([r["G2"] for r in res]) <= 2.0
     assert np.mean([r["G3"] for r in res]) == pytest.approx(1.5, abs=0.02)
@@ -172,3 +172,14 @@ def test_moments_are_invariant(transform):
     _, b = run(transform(image), magnitude_tolerance=0.25)
     for k in ("G2", "G3", "G4"):
         assert b[k] == pytest.approx(a[k], rel=1e-4)
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("transform", [np.rot90, np.fliplr, np.flipud, np.transpose])
+def test_g1_is_invariant_under_rotations_and_reflections(seed, transform):
+    """The vertex scale of G1 must not depend on the orientation of the axes."""
+    img = shuffled(21, seed=seed)
+    g0, r0 = run(img, magnitude_threshold=0, magnitude_tolerance=0)
+    g1, r1 = run(transform(img), magnitude_threshold=0, magnitude_tolerance=0)
+    assert g1.n_edges == g0.n_edges
+    assert r1["G1"] == pytest.approx(r0["G1"])
